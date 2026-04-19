@@ -14,9 +14,7 @@ public class Main {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
 
-        Thread.UncaughtExceptionHandler injuryExceptionHandler = (Thread t, Throwable e) -> {
-
-            t.interrupt();                       
+        Thread.UncaughtExceptionHandler injuryExceptionHandler = (Thread t, Throwable e) -> {                              
             
             logger.severe(() -> "!!! Injury of " + t.getName());                       
             logger.severe(() -> "Call the doctor for " + t.getName());
