@@ -1,31 +1,43 @@
 package challenge.concurrency;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.logging.Logger;
 
 public class Main {
 
-    private static final Logger logger = Logger.getLogger(Main.class.getName());
-    private static final int NUMBER_OF_PROCESSORS 
+    private static final int NUMBER_OF_PROCESSORS
             = Runtime.getRuntime().availableProcessors();
 
-    public static void main(String[] args) throws InterruptedException {        
-        
+    static {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
 
+        // ensure values are at least 1, and maxPoolSize >= parallelism
+        int parallelism = Math.max(1, NUMBER_OF_PROCESSORS / 2);
+        int maxPoolSize = parallelism; // or higher, e.g., parallelism * 2
+
+        System.setProperty("jdk.virtualThreadScheduler.parallelism", String.valueOf(parallelism));
+        System.setProperty("jdk.virtualThreadScheduler.maxPoolSize", String.valueOf(maxPoolSize));
+    }
+
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
+
+    public static void main(String[] args) throws InterruptedException {
+
         // This is the task (job) executed by the virtual threads
         Runnable voidTask = () -> logger.info(Thread.currentThread().toString());
-        
-        System.setProperty("jdk.virtualThreadScheduler.parallelism", 
-                String.valueOf(NUMBER_OF_PROCESSORS / 2));                
-        System.setProperty("jdk.virtualThreadScheduler.maxPoolSize", 
-                String.valueOf(Integer.parseInt(
-                        System.getProperty("jdk.virtualThreadScheduler.parallelism")) / 2));               
-                
+
+        List<Thread> threads = new ArrayList<>();
         for (int i = 0; i < NUMBER_OF_PROCESSORS; i++) {
-            Thread.startVirtualThread(voidTask);
+            threads.add(Thread.startVirtualThread(voidTask));
         }
 
-        Thread.sleep(5000); // give time to tasks to finish
+        for (Thread thread : threads) {
+            // blocks until this thread finishes 
+            // (this is needed because virtual threads are daemon threads
+            // and the JVM will exit immediately without waiting for them)
+            thread.join();
+        }
     }
 }
