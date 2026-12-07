@@ -1,35 +1,32 @@
 package challenge.concurrency;
 
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
 public class Main {
 
-    private static final Logger logger = Logger.getLogger(Main.class.getName());
-
-    private interface VtPtThreadFactory extends ThreadFactory {
-
-        public Thread newThread(Runnable vt, boolean virtual);
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
     }
 
-    // custom virtual thread factory that creates unstarted virtual/platform threads
-    private static class AdminThreadFactory implements VtPtThreadFactory {
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
 
-        private static final AtomicInteger threadVtNumber = new AtomicInteger(0);
-        private static final String nameVtPrefix = "virtualThread-";
-        private static final AtomicInteger threadPtNumber = new AtomicInteger(0);
-        private static final String namePtPrefix = "platformThread-";
-             
-        @Override
-        public Thread newThread(Runnable vt, boolean virtual) {
-            return virtual ? Thread.ofVirtual().name(nameVtPrefix, threadVtNumber.getAndIncrement()).unstarted(vt) : 
-                    Thread.ofPlatform().name(namePtPrefix, threadPtNumber.getAndIncrement()).unstarted(vt);
+    public static class AdminThreadFactory implements ThreadFactory {
+
+        private final ThreadFactory delegate;
+
+        public AdminThreadFactory(boolean virtual) {
+            Thread.Builder builder = virtual
+                    ? Thread.ofVirtual().name("virtualThread-", 0)
+                    : Thread.ofPlatform().name("platformThread-", 0);
+
+            this.delegate = builder.factory();
         }
 
         @Override
-        public Thread newThread(Runnable vt) {
-            return newThread(vt, true);
+        public Thread newThread(Runnable task) {
+            return delegate.newThread(task);
         }
     }
 
@@ -40,19 +37,22 @@ public class Main {
 
         Runnable voidTask = () -> logger.info(Thread.currentThread().toString());
 
-        AdminThreadFactory adminThreadFactory = new AdminThreadFactory();
+        // virtual threads ("virtualThread-0", "virtualThread-1")
+        ThreadFactory virtualFactory = new AdminThreadFactory(true);
+        Thread vt0 = virtualFactory.newThread(voidTask);
+        Thread vt1 = virtualFactory.newThread(voidTask);
+        vt0.start();
+        vt1.start();
+        vt0.join();
+        vt1.join();
 
-        Thread virtualThread1 = adminThreadFactory.newThread(voidTask);        // virtual
-        Thread virtualThread4 = adminThreadFactory.newThread(voidTask, false); // platform
-        Thread virtualThread2 = adminThreadFactory.newThread(voidTask, true);  // virtual
-        Thread virtualThread3 = adminThreadFactory.newThread(voidTask, false); // platform
-
-        virtualThread1.start();
-        virtualThread2.start();
-        virtualThread3.start();
-        virtualThread4.start();
-
-        virtualThread1.join();
-        virtualThread2.join();
+        // platform threads ("platformThread-0", "platformThread-1")
+        ThreadFactory platformFactory = new AdminThreadFactory(false);
+        Thread pt0 = platformFactory.newThread(voidTask);
+        Thread pt1 = platformFactory.newThread(voidTask);
+        pt0.start();
+        pt1.start();
+        pt0.join();
+        pt1.join();
     }
 }
