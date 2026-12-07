@@ -1,54 +1,78 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.concurrent.ThreadFactory;
 import java.util.logging.Logger;
 
 public class Main {
 
-    private static final Logger logger = Logger.getLogger(Main.class.getName());
-
-    private interface VtPtThreadFactory extends ThreadFactory {
-
-        public Thread newThread(Runnable vt, boolean virtual);
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
     }
 
-    // custom virtual thread factory that creates unstarted virtual/platform threads
-    private static class AdminThreadFactory implements VtPtThreadFactory {
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
 
-        private static final Thread.Builder.OfVirtual ofv = Thread.ofVirtual();
-        private static final Thread.Builder.OfPlatform ofp = Thread.ofPlatform();
+    private static class ConfigurableThreadFactory implements ThreadFactory {
 
-        @Override
-        public Thread newThread(Runnable vt, boolean virtual) {
-            return virtual ? ofv.unstarted(vt) : ofp.unstarted(vt);
+        private final ThreadFactory delegate;
+
+        public ConfigurableThreadFactory(boolean virtual) {
+            Thread.Builder builder = virtual
+                    ? Thread.ofVirtual().name("custom-vt-", 0)
+                    : Thread.ofPlatform().name("custom-pt-", 0);
+
+            this.delegate = builder.factory();
         }
 
         @Override
-        public Thread newThread(Runnable vt) {
-            return newThread(vt, true);
+        public Thread newThread(Runnable task) {
+            Runnable wrappedTask = () -> {
+                long start = System.nanoTime();
+                try {
+                    task.run();
+                } finally {
+                    long elapsedMs = Duration.ofNanos(System.nanoTime() - start).toMillis();
+                    logger.info(() -> Thread.currentThread().getName()
+                            + " completed in " + elapsedMs + " ms");
+                }
+            };
+
+            return delegate.newThread(wrappedTask);
         }
     }
 
     public static void main(String[] args) throws InterruptedException {
+        
+        // virtual threads
+        ThreadFactory vtFactory = new ConfigurableThreadFactory(true);
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+        Thread vt1 = vtFactory.newThread(() -> simulateTask("Fetch remote config", 120));
+        Thread vt2 = vtFactory.newThread(() -> simulateTask("Refresh auth token", 90));
 
-        Runnable voidTask = () -> logger.info(Thread.currentThread().toString());
+        vt1.start();
+        vt2.start();
+        vt1.join();
+        vt2.join();
 
-        AdminThreadFactory adminThreadFactory = new AdminThreadFactory();
+        // platform threads
+        ThreadFactory ptFactory = new ConfigurableThreadFactory(false);
 
-        Thread virtualThread1 = adminThreadFactory.newThread(voidTask);        // virtual
-        Thread virtualThread4 = adminThreadFactory.newThread(voidTask, false); // platform
-        Thread virtualThread2 = adminThreadFactory.newThread(voidTask, true);  // virtual
-        Thread virtualThread3 = adminThreadFactory.newThread(voidTask, false); // platform
+        Thread pt1 = ptFactory.newThread(() -> simulateTask("Compress daily archive", 110));
+        Thread pt2 = ptFactory.newThread(() -> simulateTask("Flush disk buffers", 70));
 
-        virtualThread1.start();
-        virtualThread2.start();
-        virtualThread3.start();
-        virtualThread4.start();
+        pt1.start();
+        pt2.start();
+        pt1.join();
+        pt2.join();
+    }
 
-        virtualThread1.join();
-        virtualThread2.join();
+    private static void simulateTask(String taskName, long durationMs) {
+        try {
+            logger.info(() -> "[" + Thread.currentThread() + "] Starting: " + taskName);
+            Thread.sleep(Duration.ofMillis(durationMs));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }
