@@ -2,6 +2,8 @@ package challenge.concurrency;
 
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class Main {
 
@@ -13,6 +15,8 @@ public class Main {
                 "[%1$tT] [%4$-7s] %5$s %n");
     }
 
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
+    
     // volatile sink prevents JIT dead-code elimination without adding synchronization locks
     private static volatile double blackhole;
 
@@ -29,7 +33,7 @@ public class Main {
                         acc += Math.sin(indexedFiles++);
                     }
                     blackhole = acc; // force JIT to compute every iteration
-                    System.out.println("Background indexed files: " + indexedFiles);
+                    logger.log(Level.INFO, "Background indexed files: {0}", indexedFiles);
                 });
 
         Thread uiRenderer = Thread.ofVirtual() // default priority, 5
@@ -41,7 +45,7 @@ public class Main {
                         acc += Math.cos(renderedFrames++);
                     }
                     blackhole = acc; // force JIT to compute every iteration
-                    System.out.println("UI rendered frames:       " + renderedFrames);
+                    logger.log(Level.INFO, "UI rendered frames:       {0}",      renderedFrames);
                 });
 
         // use (cores * 2) so threads must compete for CPU time        

@@ -61,6 +61,6 @@ public class Main {
 
         // create and start the platform (non-daemon) powerlifter threads
         Thread.ofPlatform().name("Powerlifter-1").start(deadliftTask);
-        Thread.ofPlatform().name("Powerlifter-2").start(deadliftTask);
+        Thread.ofPlatform().name("Powerlifter-2").start(deadliftTask);                
     }
 }

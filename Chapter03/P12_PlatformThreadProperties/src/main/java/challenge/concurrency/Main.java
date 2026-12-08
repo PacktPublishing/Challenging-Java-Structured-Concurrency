@@ -4,6 +4,11 @@ import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+         System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+    
     private static final Logger logger = Logger.getLogger(Main.class.getName());
     
     private static final Thread.UncaughtExceptionHandler adminThreadExceptionHandler 
@@ -11,17 +16,13 @@ public class Main {
                 logger.severe(() -> "Admin thread exception: " + t.getName());        
             };
      
-    public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+    public static void main(String[] args) throws InterruptedException {       
 
         // This is the task (job) executed by our threads
         Runnable voidTask = () -> logger.info(
                 () -> "I'm the thread: " + Thread.currentThread().toString());
         
-        // creating and starting a platform thread        
-        // Thread platformThread = Thread.ofPlatform().start(voidTask);
+        // creating and starting a platform thread              
         Thread platformThread = Thread.ofPlatform().unstarted(voidTask);
         platformThread.setName("adminPlatformThread");
         platformThread.setUncaughtExceptionHandler(adminThreadExceptionHandler);

@@ -1,60 +1,69 @@
 package challenge.concurrency;
 
 import java.time.Duration;
-import java.time.ZonedDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public class Main {
 
-    private static final Logger logger = Logger.getLogger(Main.class.getName());        
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final long MAX_REST_MS = 15_000L;
+    private static final long MAX_POSSIBLE_SLEEP_MS = 20_000L;
+
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     public static void main(String[] args) throws InterruptedException {
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
         // This is the task (job) executed by the daemon thread (clock thread)
         Runnable clockTask = () -> {
-            while(true) {
-                logger.info(ZonedDateTime.now()
-                        .format(DateTimeFormatter.ofPattern("HH:mm:ss")));
+            while (!Thread.currentThread().isInterrupted()) {
+                logger.info(() -> LocalTime.now().format(TIME_FORMATTER));
                 try {
                     Thread.sleep(Duration.ofSeconds(1));
-                } catch (InterruptedException ex) {}
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
             }
         };
-        
-        // This is the task (job) executed by the non-daemon threads (powerlifter's threads)
-        Runnable deadliftTask = () -> {
-            
-            long restBreak = 0;            
-            while(restBreak < 15_000) { // 15 seconds              
-                logger.info(() -> "Deadlift of " + Thread.currentThread().getName());            
-                try {
-                    restBreak = (long) (Math.random() * 20_000); // the powerlifter looks at the clock                      
-                    Thread.sleep(restBreak);                                   
-                } catch (InterruptedException ex) {}
-            }
-        };
-        
-        // the clock thread is a virtual thread (daemon thread)     
-        Thread clockThread = Thread.ofVirtual().unstarted(clockTask);
-        
-        // powerlifter's threads
-        Thread powerlifterThread1 = Thread.ofVirtual()
-                .name("Powerlifter-1").unstarted(deadliftTask);
-        Thread powerlifterThread2 = Thread.ofVirtual()
-                .name("Powerlifter-2").unstarted(deadliftTask);                
-        
-        logger.info("Start deadlift contest ...");                                                                                 
-       
-        clockThread.start();
-                       
-        powerlifterThread1.start();            
-        powerlifterThread2.start();   
 
-        powerlifterThread1.join();            
-        powerlifterThread2.join();         
+        // This is the task (job) executed by the daemon threads (powerlifter's threads)
+        Runnable deadliftTask = () -> {
+            String lifterName = Thread.currentThread().getName();
+            long restBreakMs = 0;
+
+            while (restBreakMs <= MAX_REST_MS) {
+                logger.info(() -> "Deadlift of " + lifterName);
+                restBreakMs = ThreadLocalRandom.current().nextLong(MAX_POSSIBLE_SLEEP_MS);
+
+                try {
+                    Thread.sleep(Duration.ofMillis(restBreakMs));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+
+            logger.log(Level.INFO, "{0} exceeded rest limit ({1} ms) and is out!", new Object[]{lifterName, restBreakMs});
+        };
+
+        logger.info("Start deadlift contest ...");
+
+        // Start the virtual (daemon) clock thread
+        Thread.startVirtualThread(clockTask);
+
+        // create and start the virtual (daemon) powerlifter threads
+        Thread pl1 = Thread.ofVirtual().name("Powerlifter-1").start(deadliftTask);
+        Thread pl2 = Thread.ofVirtual().name("Powerlifter-2").start(deadliftTask);
+        
+        pl1.join();
+        pl2.join();        
     }
 }
