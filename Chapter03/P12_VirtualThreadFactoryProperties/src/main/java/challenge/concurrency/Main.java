@@ -23,11 +23,10 @@ public class Main {
 
         private static final String NAME_PREFIX = "adminVirtualThread-";
         private final AtomicLong threadNumber = new AtomicLong(0);
-        private final Thread.Builder.OfVirtual builder = Thread.ofVirtual();
 
         @Override
         public Thread newThread(Runnable vt) {
-            return builder
+            return Thread.ofVirtual()
                     .name(NAME_PREFIX + threadNumber.getAndIncrement())
                     .unstarted(vt);
         }
