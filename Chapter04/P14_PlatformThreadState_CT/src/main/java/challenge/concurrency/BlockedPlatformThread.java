@@ -1,15 +1,16 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.logging.Logger;
 
-public class BlockedPlatformThread {
-    
-    private static final Logger logger = Logger.getLogger(BlockedPlatformThread.class.getName());
+public class BlockedPlatformThread {        
     
     static {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
     }
+    
+    private static final Logger logger = Logger.getLogger(BlockedPlatformThread.class.getName());
     
     public void blockedPlatformThread() {
         
@@ -18,18 +19,16 @@ public class BlockedPlatformThread {
 
         pt1.start();
         try {
-            Thread.sleep(3000);
+            Thread.sleep(Duration.ofSeconds(1));
         } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            // log "ex"
+            Thread.currentThread().interrupt();            
         }
         pt2.start();
 
         try {
-            Thread.sleep(3000);
+            Thread.sleep(Duration.ofSeconds(1));
         } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            // log "ex"
+            Thread.currentThread().interrupt();            
         }
 
         logger.info(() -> "Thread: " + pt1.getName() + " state: " + pt1.getState());

@@ -1,32 +1,31 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.logging.Logger;
 
 public class TimedWaitingPlatformThread {
-    
-    private static final Logger logger = Logger.getLogger(TimedWaitingPlatformThread.class.getName());
     
     static {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
     }
     
+    private static final Logger logger = Logger.getLogger(TerminatedPlatformThread.class.getName());
+    
     public void timedWaitingPlatformThread() {
         
         Thread pt = Thread.ofPlatform().start(()-> {
             try {
-                Thread.sleep(2000);
+                Thread.sleep(Duration.ofSeconds(2));
             } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                // log "ex"
+                Thread.currentThread().interrupt();             
             }
         });      
 
         try {
-            Thread.sleep(500);
+            Thread.sleep(Duration.ofMillis(500));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            // log "ex"
         }
      
         logger.info(() -> "Timed Waiting Platform Thread: " + pt.getState());       

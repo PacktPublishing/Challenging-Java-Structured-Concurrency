@@ -2,14 +2,14 @@ package challenge.concurrency;
 
 import java.util.logging.Logger;
 
-public class RunnablePlatformThread {
-    
-    private static final Logger logger = Logger.getLogger(RunnablePlatformThread.class.getName());
+public class RunnablePlatformThread {       
     
     static {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
     }
+    
+    private static final Logger logger = Logger.getLogger(RunnablePlatformThread.class.getName());
     
     public void runnablePlatformThread() {
         
@@ -22,8 +22,7 @@ public class RunnablePlatformThread {
         try {
             pt.join();
         } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            // log "ex"
+            Thread.currentThread().interrupt();            
         }
     }    
 }
