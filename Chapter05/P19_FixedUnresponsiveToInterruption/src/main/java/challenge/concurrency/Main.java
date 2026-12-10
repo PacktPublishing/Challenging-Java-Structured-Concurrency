@@ -1,13 +1,20 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     // simulating CPU intensive task  
-    private static String genPIDigits(int nrDigits) throws InterruptedException {
+    private static String genPIDigits(int nrDigits)
+            throws InterruptedException {
 
         StringBuilder sbpi = new StringBuilder();
 
@@ -19,30 +26,30 @@ public class Main {
         }
 
         for (int i = nrDigits; i > 0; i -= 14) {
-            if (!Thread.currentThread().isInterrupted()) {
-                int sum = 0;
-                for (int j = i; j > 0; --j) {
-                    if (!Thread.currentThread().isInterrupted()) {
-                        sum = sum * j + 10000 * arrDigits[j];
-                        arrDigits[j] = sum % (j * 2 - 1);
-                        sum /= j * 2 - 1;
-                    } else {
-                        throw new InterruptedException("Inner computation");
-                    }
-                }
-
-                sbpi.append(String.format("%04d", carryOn + sum / 10000));
-                carryOn = sum % 10000;
-            } else {
+            if (Thread.interrupted()) {
                 throw new InterruptedException("Outer computation");
             }
+
+            int sum = 0;
+            for (int j = i; j > 0; --j) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException("Inner computation");
+                }
+
+                sum = sum * j + 10000 * arrDigits[j];
+                arrDigits[j] = sum % (j * 2 - 1);
+                sum /= j * 2 - 1;
+            }
+
+            sbpi.append(String.format("%04d", carryOn + sum / 10000));
+            carryOn = sum % 10000;
         }
 
         return sbpi.toString();
     }
 
     public static void task() {
-        logger.info("Thread started to execute the task");
+        logger.info("Thread started executing the task");
 
         try {
             String result = genPIDigits(300000).substring(0, 10);
@@ -53,19 +60,16 @@ public class Main {
             logger.severe(ex.toString());
         }
 
-        logger.info("Thread ended to execute the task");
+        logger.info("Thread finished executing the task");
     }
 
     public static void main(String[] args) throws InterruptedException {
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
         Thread thread = Thread.ofVirtual().name("vt").start(() -> task());
 
-        Thread.sleep(2000);  // Main thread sleeps for 2 seconds
-        logger.info("Attempt to interrupt the thread ... ... ..."); // The virtual thread will not be interrupted
-        thread.interrupt();  // Interrupt the sleeping thread
+        Thread.sleep(Duration.ofSeconds(2));  // Main thread sleeps for 2 seconds
+        logger.info("Attempt to interrupt the thread ... ... ...");
+        thread.interrupt();                   // Interrupt the working thread
         thread.join();
     }
 }

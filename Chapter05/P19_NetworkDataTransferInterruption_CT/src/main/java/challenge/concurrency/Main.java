@@ -1,8 +1,14 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.logging.Logger;
 
 public class Main {
+
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
@@ -12,15 +18,16 @@ public class Main {
         public void run() {
             try {
                 // Connecting to network
-                logger.info("Initialize network connection ...");
-                    
-                while (true) {                                        
+                logger.info("Initializing network connection ...");
+
+                while (!Thread.currentThread().isInterrupted()) {
                     // Connection success
                     logger.info("Transferring data ...");
-                    
-                    Thread.sleep(1000);  // Simulate network delay
+
+                    Thread.sleep(Duration.ofSeconds(1));  // Simulate network delay
                 }
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt(); // Restore interrupted status
                 logger.warning("Data transfer interrupted. Cleaning up ...");
                 // Perform clean-up tasks (e.g., closing network connections)
             } finally {
@@ -31,14 +38,11 @@ public class Main {
 
     public static void main(String[] args) throws InterruptedException {
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
         Thread thread = Thread.ofVirtual().name("vt").start(new InitNetwork());
 
-        Thread.sleep(5000);  // Run for 5 seconds
+        Thread.sleep(Duration.ofSeconds(5));  // Run for 5 seconds
         logger.info("Interrupting network thread ...");
-        thread.interrupt();  // Interrupt the network task
+        thread.interrupt();                   // Interrupt the network task
         thread.join();
     }
 }

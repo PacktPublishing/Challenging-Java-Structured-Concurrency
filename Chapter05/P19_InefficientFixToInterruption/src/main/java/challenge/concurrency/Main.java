@@ -1,8 +1,14 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.logging.Logger;
 
 public class Main {
+
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
@@ -15,11 +21,10 @@ public class Main {
         int carryOn = 0;
 
         for (int i = 0; i <= nrDigits; ++i) {
-            if (!Thread.currentThread().isInterrupted()) {
-                arrDigits[i] = 2000;
-            } else {
+            if (Thread.interrupted()) {
                 throw new InterruptedException();
             }
+            arrDigits[i] = 2000;
         }
         logger.info("Missed the interruption point ...");
 
@@ -39,7 +44,7 @@ public class Main {
     }
 
     public static void task() {
-        logger.info("Thread started to execute the task");
+        logger.info("Thread started executing the task");
 
         try {
             String result = genPIDigits(300000).substring(0, 10);
@@ -50,19 +55,16 @@ public class Main {
             logger.severe(ex.toString());
         }
 
-        logger.info("Thread ended to execute the task");
+        logger.info("Thread finished executing the task");
     }
 
     public static void main(String[] args) throws InterruptedException {
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
         Thread thread = Thread.ofVirtual().name("vt").start(() -> task());
 
-        Thread.sleep((long) (Math.random() * 2000));  // Main thread sleeps for a random number of ms
-        logger.info("Attempt to interrupt the thread ... ... ..."); // The virtual thread will not be interrupted
-        thread.interrupt();  // Interrupt the sleeping thread
+        Thread.sleep(Duration.ofSeconds(2));  // Main thread sleeps for 2 seconds
+        logger.info("Attempt to interrupt the thread ... ... ...");
+        thread.interrupt();                   // Interrupt the working thread
         thread.join();
     }
 }

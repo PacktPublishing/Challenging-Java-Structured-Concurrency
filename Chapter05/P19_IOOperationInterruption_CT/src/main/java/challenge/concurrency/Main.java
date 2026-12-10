@@ -5,19 +5,27 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+
     private static final Logger logger = Logger.getLogger(Main.class.getName());
-    private static final int LINE_NR = 500;
+    private static final int LINE_NR = 500_000;
 
     private static class LinesFileWriter implements Runnable {
 
         @Override
         public void run() {
-            try (BufferedWriter bw = new BufferedWriter(new FileWriter("lines.txt"))) {
+            Path filePath = Path.of("lines.txt");
+
+            try (BufferedWriter bw = new BufferedWriter(new FileWriter(filePath.toFile()))) {
 
                 for (int i = 0; i < LINE_NR; i++) {
 
@@ -26,18 +34,21 @@ public class Main {
                         throw new InterruptedException("File writing interrupted");
                     }
 
-                    bw.write("Line number " + i + "\n");                    
+                    bw.write("Line number " + i + "\n");
                 }
             } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt(); // Restore interrupted status
+                }
                 logger.severe(() -> "Exception: " + e);
 
                 try {
                     // Clean up resources (delete the incomplete file)
                     logger.info("Deleting the corrupted (incomplete) file ...");
-                    Files.deleteIfExists(Path.of("lines.txt"));
+                    Files.deleteIfExists(filePath);
                     logger.info("Deletion done.");
                 } catch (IOException ex) {
-                    logger.severe(() -> "Exception: " + e);
+                    logger.severe(() -> "Failed to delete file: " + ex);
                 }
             }
         }
@@ -45,13 +56,10 @@ public class Main {
 
     public static void main(String[] args) throws InterruptedException {
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+        Thread thread = Thread.ofVirtual().name("vt").start(new LinesFileWriter());
 
-        Thread thread = Thread.ofVirtual().name("vt").start(new LinesFileWriter());       
-
-        Thread.sleep(5);    // Write for a while
-        thread.interrupt(); // Interrupt the file writing operation
+        Thread.sleep(Duration.ofMillis(5));    // Write for a while
+        thread.interrupt();                    // Interrupt the file writing operation
 
         thread.join();
     }

@@ -1,19 +1,22 @@
 package challenge.concurrency;
 
 import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Logger;
 
 public class Main {
+
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     public static void main(String[] args) throws InterruptedException {
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
         SynchronousQueue<Long> sq = new SynchronousQueue<>();
-        Thread[] threads = new Thread[2]; // holds the threads to be referred later
+        Thread[] threads = new Thread[2]; // Holds the threads to be referenced later
 
         Runnable insInQueueTask = () -> {
 
@@ -21,24 +24,24 @@ public class Main {
                 logger.info(() -> Thread.currentThread().toString()
                         + " attempts to insert (put) in the sync queue");
 
-                // interruption randomly caused
-                if (Math.random() < 0.2d) {
+                // Interruption randomly caused
+                if (ThreadLocalRandom.current().nextDouble() < 0.2d) {
                     logger.info(() -> Thread.currentThread().getName() + " caused an interruption");
-                    Thread.currentThread().interrupt(); 
+                    Thread.currentThread().interrupt();
                 }
 
                 try {
                     sq.put(Long.MAX_VALUE);
-                    logger.info(() -> Thread.currentThread().toString() + " insert succeed");
-                } catch (InterruptedException ex) {                    
-                    Thread.currentThread().interrupt(); // log "ex"                    
+                    logger.info(() -> Thread.currentThread().toString() + " insert succeeded");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt(); // Restore flag and log "ex"
                 }
             }
 
             logger.severe(() -> "InterruptedException! The thread "
-                            + Thread.currentThread().getName() + " was interrupted!");
-            
-            threads[0].interrupt(); // vtTakeThread
+                    + Thread.currentThread().getName() + " was interrupted!");
+
+            threads[0].interrupt(); // Interrupt vtTakeThread
         };
 
         Runnable takeFromQueueTask = () -> {
@@ -47,8 +50,8 @@ public class Main {
                     logger.info(() -> Thread.currentThread().toString()
                             + " attempts to take from the sync queue");
 
-                    // interruption randomly caused
-                    if (Math.random() < 0.2d) {
+                    // Interruption randomly caused
+                    if (ThreadLocalRandom.current().nextDouble() < 0.2d) {
                         logger.info(() -> Thread.currentThread().getName() + " caused an interruption");
                         Thread.currentThread().interrupt();
                     }
@@ -57,27 +60,30 @@ public class Main {
 
                     logger.info(() -> Thread.currentThread().toString()
                             + " took from the sync queue: " + maxlong);
-                } catch (InterruptedException ex) {                    
-                    Thread.currentThread().interrupt(); // log "ex"                    
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt(); // Restore flag and log "ex"
                 }
             }
 
             logger.severe(() -> "InterruptedException! The thread "
-                            + Thread.currentThread().getName() + " was interrupted!");
-            
-            threads[1].interrupt(); // vtInsThread
+                    + Thread.currentThread().getName() + " was interrupted!");
+
+            threads[1].interrupt(); // Interrupt vtInsThread
         };
 
         logger.info("Begin ...");
 
         Thread vtTakeThread = Thread.ofVirtual()
-                .name("vtTakeThread").start(takeFromQueueTask);
+                .name("vtTakeThread").unstarted(takeFromQueueTask);
         Thread vtInsThread = Thread.ofVirtual()
-                .name("vtInsThread").start(insInQueueTask);
-        
+                .name("vtInsThread").unstarted(insInQueueTask);
+
         threads[0] = vtTakeThread;
         threads[1] = vtInsThread;
-        
+
+        vtTakeThread.start();
+        vtInsThread.start();
+
         vtInsThread.join();
         vtTakeThread.join();
 

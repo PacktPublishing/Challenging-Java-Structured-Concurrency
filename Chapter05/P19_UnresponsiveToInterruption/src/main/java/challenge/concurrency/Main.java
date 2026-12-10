@@ -1,9 +1,15 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+          System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+    
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     // simulating CPU intensive task  
@@ -34,21 +40,18 @@ public class Main {
     }
     
     public static void task() {
-        logger.info("Thread started to execute the task");
+        logger.info("Thread started executing the task");
         logger.info(() -> "Result: " + genPIDigits(300000).substring(0, 10) + " ...");
-        logger.info("Thread ended to execute the task");
+        logger.info("Thread finished executing the task");
     }
     
     public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
+      
         Thread thread = Thread.ofVirtual().name("vt").start(() -> task());        
 
-        Thread.sleep(2000);  // Main thread sleeps for 2 seconds
-        logger.info("Attempt to interrupt the thread ... ... ..."); // The virtual thread will not be interrupted
-        thread.interrupt();  // Interrupt the sleeping thread
+        Thread.sleep(Duration.ofSeconds(2));                        // Main thread sleeps for 2 seconds       
+        logger.info("Attempt to interrupt the thread ... ... ..."); // The virtual thread will ignore the interrupt
+        thread.interrupt();                                         // Send interrupt signal to the thread
         thread.join();
     }
 }
