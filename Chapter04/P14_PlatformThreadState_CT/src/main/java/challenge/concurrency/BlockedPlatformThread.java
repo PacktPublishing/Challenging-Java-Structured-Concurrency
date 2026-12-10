@@ -1,6 +1,7 @@
 package challenge.concurrency;
 
 import java.time.Duration;
+import java.util.concurrent.locks.LockSupport;
 import java.util.logging.Logger;
 
 public class BlockedPlatformThread {        
@@ -12,31 +13,28 @@ public class BlockedPlatformThread {
     
     private static final Logger logger = Logger.getLogger(BlockedPlatformThread.class.getName());
     
-    public void blockedPlatformThread() {
-        
+    public void blockedPlatformThread() throws InterruptedException {
+
         Thread pt1 = Thread.ofPlatform().name("pt1").unstarted(new SynchronousClass());
         Thread pt2 = Thread.ofPlatform().name("pt2").unstarted(new SynchronousClass());
 
         pt1.start();
-        try {
-            Thread.sleep(Duration.ofSeconds(1));
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();            
-        }
+        // give pt1 time to enter synchronousCode() and acquire the class monitor lock
+        Thread.sleep(Duration.ofMillis(200));
+
         pt2.start();
+        // give pt2 time to attempt entering synchronousCode() and become BLOCKED
+        Thread.sleep(Duration.ofMillis(200));
 
-        try {
-            Thread.sleep(Duration.ofSeconds(1));
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();            
-        }
+        logger.info(() -> "Thread: " + pt1.getName() + " state: " + pt1.getState()); // WAITING
+        logger.info(() -> "Blocked Platform Thread (" + pt2.getName() + ") state: " + pt2.getState()); // BLOCKED
 
-        logger.info(() -> "Thread: " + pt1.getName() + " state: " + pt1.getState());
-        logger.info(() -> "Blocked Virtual Thread: " + pt2.getState());
-
-        System.exit(0);        
+        // release pt1 so it exits the synchronized method, allowing pt2 to finish
+        LockSupport.unpark(pt1);
+        pt1.join();
+        pt2.join();
     }
-    
+
     private static class SynchronousClass implements Runnable {
 
         @Override
@@ -47,9 +45,8 @@ public class BlockedPlatformThread {
 
         public static synchronized void synchronousCode() {
             logger.info(() -> "Thread in synchronousCode(): " + Thread.currentThread().getName());
-            while (true) {
-                // "vt1" will run forever, so "vt2" is blocked
-            }
+            // parks without releasing the SynchronousClass.class monitor lock and consumes 0% CPU
+            LockSupport.park();
         }
     }
 }
