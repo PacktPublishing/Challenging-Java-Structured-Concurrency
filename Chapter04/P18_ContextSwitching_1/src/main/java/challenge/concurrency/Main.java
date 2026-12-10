@@ -1,11 +1,17 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.logging.Logger;
 
 public class Main {
+    
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
     private static final int MAX_NR_OF_THREADS = 10;
@@ -19,10 +25,7 @@ public class Main {
         }
     }
 
-    public static void main(String[] args) {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+    public static void main(String[] args) {        
 
         try (ExecutorService vtptExecutor = Executors
                 .newThreadPerTaskExecutor(new VtPtThreadFactory())) {
@@ -38,7 +41,7 @@ public class Main {
 
         logger.info(() -> Thread.currentThread().toString() + " " + nr);
         try { 
-            Thread.sleep(3000);                
+            Thread.sleep(Duration.ofSeconds(5));                
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt(); // log "ex"
         }
