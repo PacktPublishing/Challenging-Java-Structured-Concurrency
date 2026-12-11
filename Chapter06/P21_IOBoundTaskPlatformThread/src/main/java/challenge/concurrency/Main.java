@@ -1,52 +1,57 @@
 package challenge.concurrency;
 
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 public class Main {
-
-    private static final Logger logger = Logger.getLogger(Main.class.getName());
-   
-    private static void mainIoBoundTask() { // 1
-        logger.info(() -> "1: " + Thread.currentThread().toString());
-        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : Database query ----> ");
-        try { Thread.sleep(3000); } catch (InterruptedException ex) {}
-        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : Result set <----");
-
-        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : Service request ----> ");
-        try { Thread.sleep(2000); } catch (InterruptedException ex) {}
-        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : JSON response <----");
-
-        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : Print report ----> ");
-        try { Thread.sleep(1000); } catch (InterruptedException ex) {}
-        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : 200 OK <----");
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format", "[%1$tT] [%4$-7s] %5$s %n");
     }
 
-    private static void otherIoBoundTask() { // 2
-        logger.info(() -> "2: " + Thread.currentThread().toString());
-        logger.info(() -> "2 [#" + Thread.currentThread().threadId() + "] : Update data ----> ");
-        try { Thread.sleep(4000); } catch (InterruptedException ex) {}
-        logger.info(() -> "2 [#" + Thread.currentThread().threadId() + "] : Data update done <----");
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
+
+    private static boolean simulateIo(String taskId, String startMsg, String endMsg, Duration duration) {
+        long threadId = Thread.currentThread().threadId();
+        logger.info(() -> taskId + " [#" + threadId + "] : " + startMsg + " ----> ");
+        try {
+            Thread.sleep(duration);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        logger.info(() -> taskId + " [#" + threadId + "] : " + endMsg + " <----");
+        return true;
+    }
+
+    private static void mainIoBoundTask() {
+        logger.info(() -> "1: " + Thread.currentThread());
+        if (!simulateIo("1", "Database query", "Result set", Duration.ofSeconds(3))) return;
+        if (!simulateIo("1", "Service request", "JSON response", Duration.ofSeconds(2))) return;
+        simulateIo("1", "Print report", "200 OK", Duration.ofSeconds(1));
+    }
+
+    private static void otherIoBoundTask() {
+        logger.info(() -> "2: " + Thread.currentThread());
+        simulateIo("2", "Update data", "Data update done", Duration.ofSeconds(4));
     }
 
     public static void main(String[] args) {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
         long startTime = System.nanoTime();
-        try (ExecutorService executor = Executors.newFixedThreadPool(1)) {
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(1)) { // newFixedThreadPool(2)
             executor.submit(() -> {
                 mainIoBoundTask();
-                logger.info(() -> "Task time mainIoBoundTask (s): "
-                        + TimeUnit.NANOSECONDS.toSeconds((System.nanoTime() - startTime)));
+                logger.info(() -> "Elapsed time since submit for mainIoBoundTask (s): "
+                        + TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startTime));
             });
+
             executor.submit(() -> {
                 otherIoBoundTask();
-                logger.info(() -> "Task time otherIoBoundTask (s): "
-                        + TimeUnit.NANOSECONDS.toSeconds((System.nanoTime() - startTime)));
+                logger.info(() -> "Elapsed time since submit for otherIoBoundTask (s): "
+                        + TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startTime));
             });
         }
     }

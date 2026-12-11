@@ -6,9 +6,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.logging.Logger;
- 
+
 public class Main {
 
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+    
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     private static final int TASK_NR = 10;
@@ -17,15 +22,12 @@ public class Main {
 
         @Override
         public Thread newThread(Runnable r) {
-           // return Thread.ofPlatform().unstarted(r); // platform thread
-           return Thread.ofVirtual().unstarted(r);     // virtual thread
+            return Thread.ofPlatform().unstarted(r); // platform thread
+            // return Thread.ofVirtual().unstarted(r);     // virtual thread
         }
     }
 
     public static void main(String[] args) throws InterruptedException, ExecutionException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
 
         Runnable voidTask = () -> logger.info(Thread.currentThread().toString());
 

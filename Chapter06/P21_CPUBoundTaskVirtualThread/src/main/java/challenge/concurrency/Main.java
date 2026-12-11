@@ -7,11 +7,20 @@ import java.util.logging.Logger;
 
 public class Main {
 
-    private static final Logger logger = Logger.getLogger(Main.class.getName());   
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
 
-    // simulating CPU intensive task  
+        // Force the virtual thread scheduler to use a single carrier platform thread
+        System.setProperty("jdk.virtualThreadScheduler.parallelism", "1");
+        System.setProperty("jdk.virtualThreadScheduler.maxPoolSize", "1");
+        System.setProperty("jdk.virtualThreadScheduler.minRunnable", "1");
+    }
+
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
+
+    // Simulating a CPU-intensive task (Spigot algorithm for Pi)
     private static String genPIDigits(int nrDigits) {
-
         StringBuilder sbpi = new StringBuilder();
 
         int[] arrDigits = new int[nrDigits + 1];
@@ -35,40 +44,34 @@ public class Main {
         return sbpi.toString();
     }
 
-    private static void mainCpuBoundTask() { // 1        
-        logger.info(() -> "1: " + Thread.currentThread().toString());
+    private static void mainCpuBoundTask() { // 1
+        logger.info(() -> "1: " + Thread.currentThread());
         logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : Generate PI digits ----> ");
-        genPIDigits(100000);
-        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : PI digits generated <----");
+        String pi = genPIDigits(100_000);
+        logger.info(() -> "1 [#" + Thread.currentThread().threadId() + "] : PI digits generated (" + pi.length() + " chars) <----");
     }
 
     private static void otherCpuBoundTask() { // 2
-        logger.info(() -> "2: " + Thread.currentThread().toString());
+        logger.info(() -> "2: " + Thread.currentThread());
         logger.info(() -> "2 [#" + Thread.currentThread().threadId() + "] : Generate more PI digits ----> ");
-        genPIDigits(125000);
-        logger.info(() -> "2 [#" + Thread.currentThread().threadId() + "] : More PI digits generated <----");
+        String pi = genPIDigits(125_000);
+        logger.info(() -> "2 [#" + Thread.currentThread().threadId() + "] : More PI digits generated (" + pi.length() + " chars) <----");
     }
 
     public static void main(String[] args) {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
-        System.setProperty("jdk.virtualThreadScheduler.parallelism", "1");
-        System.setProperty("jdk.virtualThreadScheduler.maxPoolSize", "1");
-        System.setProperty("jdk.virtualThreadScheduler.minRunnable", "1");
-     
         long startTime = System.nanoTime();
+
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             executor.submit(() -> {
                 mainCpuBoundTask();
-                logger.info(() -> "Task time mainCpuBoundTask (s): "
-                        + TimeUnit.NANOSECONDS.toSeconds((System.nanoTime() - startTime)));
+                logger.info(() -> "Elapsed time since submit for mainCpuBoundTask (s): "
+                        + TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startTime));
             });
+
             executor.submit(() -> {
                 otherCpuBoundTask();
-                logger.info(() -> "Task time otherCpuBoundTask (s): "
-                        + TimeUnit.NANOSECONDS.toSeconds((System.nanoTime() - startTime)));
+                logger.info(() -> "Elapsed time since submit for otherCpuBoundTask (s): "
+                        + TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startTime));
             });
         }
     }
