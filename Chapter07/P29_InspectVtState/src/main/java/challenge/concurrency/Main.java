@@ -31,6 +31,8 @@ public class Main {
 
     private static final CountDownLatch sleepEntered = new CountDownLatch(1);
     private static final CountDownLatch blockerHoldingLock = new CountDownLatch(1);
+    private static final CountDownLatch beforeMonitorEnter = new CountDownLatch(1);
+    private static final CountDownLatch blockedSnapshotDone = new CountDownLatch(1);
     private static final CountDownLatch waitEntered = new CountDownLatch(1);
     private static final CountDownLatch timedWaitEntered = new CountDownLatch(1);
     private static final CountDownLatch nativeSleepEntered = new CountDownLatch(1);
@@ -53,11 +55,15 @@ public class Main {
                 "Phase", "Thread.State", "Internal State", "Mounted", "Thread Info");
         System.out.println("-".repeat(100));
 
-        // Holding MONITOR_LOCK to trigger BLOCKED on the virtual thread
+        // Holding MONITOR_LOCK until the BLOCKED snapshot is taken
         Thread blocker = Thread.ofPlatform().name("monitor-holder").start(() -> {
             synchronized (MONITOR_LOCK) {
                 blockerHoldingLock.countDown();
-                sleepy(500);
+                try {
+                    blockedSnapshotDone.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
         });
         blockerHoldingLock.await();
@@ -67,11 +73,12 @@ public class Main {
             String startCarrier = extractCarrier(Thread.currentThread());
             Thread.yield();
 
-            // Ttimed sleep -> unmounts (TIMED_PARKED)
+            // Timed sleep -> unmounts (TIMED_PARKED)
             sleepEntered.countDown();
             sleepy(300);
 
             // Contended monitor enter -> unmounts (BLOCKED), then wait() -> WAIT/TIMED_WAIT
+            beforeMonitorEnter.countDown();
             synchronized (MONITOR_LOCK) {
                 try {
                     waitEntered.countDown();
@@ -108,9 +115,13 @@ public class Main {
         sleepy(80);
         printSnapshot("2. During sleep(300ms)", vthread);
 
-        // BLOCKED (while blocker still holds MONITOR_LOCK)
-        sleepy(280);
+        // BLOCKED (captured while blocker holds MONITOR_LOCK)
+        beforeMonitorEnter.await();
+        while (vthread.getState() != Thread.State.BLOCKED) {
+            Thread.onSpinWait();
+        }
         printSnapshot("3. Blocked on monitor", vthread);
+        blockedSnapshotDone.countDown();
 
         // WAIT (indefinite Object.wait())
         waitEntered.await();
