@@ -7,13 +7,15 @@ import java.util.concurrent.TimeoutException;
 import java.util.logging.Logger;
 
 public class Main {
+    
+    static {
+         System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
-    public static void main(String[] args) throws InterruptedException, ExecutionException, TimeoutException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+    public static void main(String[] args) throws InterruptedException, ExecutionException, TimeoutException {       
 
         CompletableFuture<Mqtt> iotServiceCf = CompletableFuture.supplyAsync(() -> {
             return (Mqtt) new Service("IoTService").start(ServiceType.MQTT);
