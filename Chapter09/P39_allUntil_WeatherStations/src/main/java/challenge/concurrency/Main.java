@@ -1,23 +1,22 @@
 package challenge.concurrency;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.StructuredTaskScope.Joiner;
 import java.util.concurrent.StructuredTaskScope.Subtask;
-import static java.util.concurrent.StructuredTaskScope.Subtask.State.FAILED;
-import static java.util.concurrent.StructuredTaskScope.Subtask.State.SUCCESS;
 import static java.util.concurrent.StructuredTaskScope.open;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+         System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
 
         List<Integer> temps = weatherStationTemps();
 
@@ -25,37 +24,31 @@ public class Main {
     }
 
     public static List<Integer> weatherStationTemps() throws InterruptedException {
-     
-        try (var scope = open(Joiner.<Integer>awaitAll())) {
 
-            Subtask<Integer>[] subtasks = new Subtask[4];
+        try (var scope = open(Joiner.<Integer>allUntil(_ -> false))) {
 
-            subtasks[0] = scope.fork(() -> weatherStationNorth());
-            subtasks[1] = scope.fork(() -> weatherStationSouth());
-            subtasks[2] = scope.fork(() -> weatherStationEast());
-            subtasks[3] = scope.fork(() -> weatherStationWest());
+            scope.fork(() -> weatherStationNorth());
+            scope.fork(() -> weatherStationSouth());
+            scope.fork(() -> weatherStationEast());
+            scope.fork(() -> weatherStationWest());
 
-            scope.join(); // Join subtasks, no exceptions are propagated
+            // Join subtasks and return all of them in fork order; no exceptions are propagated
+            List<Subtask<Integer>> subtasks = scope.join();
 
-            // All subtasks have complete sucessfully or exceptionally
-            List<Integer> temps = new ArrayList<>();
-
-            for (Subtask<Integer> subtask : subtasks) {
-                                
-                switch (subtask.state()) {
-                    case SUCCESS -> temps.add(subtask.get());
-                    case FAILED -> {
-                        if (subtask.exception() instanceof TemperatureException) {
-                            temps.add(avgAnnualTemperature()); 
-                        } else { 
-                            throw new RuntimeException(subtask.exception());
+            // All subtasks have completed successfully or exceptionally
+            return subtasks.stream()
+                    .map(subtask -> switch (subtask.state()) {
+                        case SUCCESS -> subtask.get();
+                        case FAILED -> {
+                            if (subtask.exception() instanceof TemperatureException) {
+                                yield avgAnnualTemperature();
+                            } else {
+                                throw new RuntimeException(subtask.exception());
+                            }
                         }
-                    }
-                    default -> throw new IllegalStateException(subtask.state().toString()); // this should never happen
-                }
-            }
-
-            return temps;
+                        case UNAVAILABLE -> throw new IllegalStateException("Subtask unavailable");
+                    })
+                    .toList();
         }
     }
 
@@ -86,7 +79,7 @@ public class Main {
 
         return ThreadLocalRandom.current().nextInt(27, 36);
     }
-    
+
     // local service
     public static int avgAnnualTemperature() {
         return 25;
