@@ -1,27 +1,30 @@
 package challenge.concurrency;
 
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.StructuredTaskScope.Subtask;
 import java.util.logging.Logger;
 
 public class Main {
+    
+    static {
+         System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
-    public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
+    public static void main(String[] args) throws InterruptedException, ExecutionException {
+       
         Summary summary = processDocument();
 
         logger.info(summary.toString());
     }
 
-    public static Summary processDocument() throws InterruptedException {
+    public static Summary processDocument() throws InterruptedException, ExecutionException {
 
-        // StructuredTaskScope<Object, Void>        
+        // StructuredTaskScope<Object, Void, ExecutionException>        
         try (var scope = StructuredTaskScope.open()) {
 
             Subtask<Validator> vSubtask = scope.fork(() -> ValidatorService.validate());
