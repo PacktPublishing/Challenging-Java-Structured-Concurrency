@@ -13,15 +13,17 @@ import java.util.logging.Logger;
 
 public class Main {
     
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+    
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     private static final int SERVER_PORT = 4444;
     private static final String SERVER_IP = "127.0.0.1";
 
-    public static void main(String[] args) {
-        
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+    public static void main(String[] args) {               
 
         ByteBuffer tBuffer = ByteBuffer.allocateDirect(1024);
         

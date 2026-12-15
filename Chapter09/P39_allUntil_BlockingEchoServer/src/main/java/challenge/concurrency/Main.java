@@ -13,16 +13,18 @@ import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+
     private static final Logger logger = Logger.getLogger(Main.class.getName());
-    
+
     private static final int SERVER_PORT = 4444;
     private static final String SERVER_IP = "127.0.0.1";
 
     public static void main(String[] args) throws InterruptedException {
-        
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-      
+
         // open a brand new server socket channel
         try (ServerSocketChannel serverSC = ServerSocketChannel.open()) {
 
@@ -42,7 +44,17 @@ public class Main {
                 // waiting for clients
                 logger.info("Waiting for clients ...");
 
-                try (var scope = StructuredTaskScope.open(Joiner.<SocketChannel>awaitAll())) {
+                try (var scope = StructuredTaskScope.open(new Joiner<Void, Void, RuntimeException>() {
+                    @Override
+                    public Void result() {
+                        return null;
+                    }
+
+                    @Override
+                    public Void timeout() {
+                        return null;
+                    }
+                })) {
 
                     // ready to accept incoming connections
                     while (true) {
@@ -61,7 +73,7 @@ public class Main {
 
     public static void messageEcho(SocketChannel acceptSC, ByteBuffer tBuffer) {
 
-        try {
+        try (acceptSC) {
             SocketAddress addr = acceptSC.getRemoteAddress();
             logger.info(() -> "New connection: " + addr
                     + " handled by " + Thread.currentThread());
