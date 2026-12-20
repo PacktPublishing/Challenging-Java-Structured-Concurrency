@@ -18,7 +18,7 @@ public abstract class BackpressureTaskJoiner<T, R>
     private final String taskLabel;
     private final int maxConcurrency;
 
-    private StructuredTaskScope<?, ?, ?> scope;
+    private StructuredTaskScope<T, ?, ?> scope;
 
     private int activePermits;
     private int pendingCompletions;
@@ -37,22 +37,35 @@ public abstract class BackpressureTaskJoiner<T, R>
         this.maxConcurrency = maxConcurrency;
     }
 
-    public final void bindScope(StructuredTaskScope<?, ?, ?> scope) {
+    public final void bindScope(StructuredTaskScope<T, ?, ?> scope) {
+        
         Objects.requireNonNull(scope, "scope");
+        
         synchronized (lock) {
             if (this.scope != null) {
                 throw new IllegalStateException("Joiner is already bound to a scope");
             }
             this.scope = scope;
+        }        
+    }
+  
+    public final StructuredTaskScope.Subtask<T> fork(Callable<T> task) {
+        
+        Objects.requireNonNull(task, "task");
+        StructuredTaskScope<T, ?, ?> currentScope;
+        
+        synchronized (lock) {
+            currentScope = this.scope;
         }
+        
+        if (currentScope == null) {
+            throw new IllegalStateException("Call bindScope() before forking subtasks");
+        }
+        
+        return currentScope.fork(wrap(task));
     }
 
-    /**
-     * Wraps a task so its concurrency permit is guaranteed to be released
-     * in a finally block, even if the scope cancels and skips onComplete().
-     */
-    public final Callable<T> wrap(Callable<T> task) {
-        Objects.requireNonNull(task, "task");
+    private Callable<T> wrap(Callable<T> task) {
         return () -> {
             try {
                 return task.call();
@@ -67,7 +80,7 @@ public abstract class BackpressureTaskJoiner<T, R>
         Objects.requireNonNull(subtask, "subtask");
 
         synchronized (lock) {
-            StructuredTaskScope<?, ?, ?> currentScope = scope;
+            StructuredTaskScope<T, ?, ?> currentScope = scope;
             if (currentScope == null) {
                 throw new IllegalStateException("Call bindScope() before forking subtasks");
             }
@@ -89,8 +102,7 @@ public abstract class BackpressureTaskJoiner<T, R>
                     lock.wait(CANCELLATION_CHECK_MILLIS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    cancellationRequested = true;
-                    lock.notifyAll();
+                    markCancelled();
                     return true;
                 }
             }
@@ -120,8 +132,7 @@ public abstract class BackpressureTaskJoiner<T, R>
                 return cancel;
             } finally {
                 if (cancel) {
-                    cancellationRequested = true;
-                    lock.notifyAll();
+                    markCancelled();
                 }
                 pendingCompletions--;
             }
@@ -130,11 +141,15 @@ public abstract class BackpressureTaskJoiner<T, R>
 
     @Override
     public R timeout() {
+        markCancelled();
+        throw new RuntimeException(new StructuredTaskScope.CancelledByTimeoutException());
+    }
+
+    protected final void markCancelled() {
         synchronized (lock) {
             cancellationRequested = true;
             lock.notifyAll();
         }
-        throw new RuntimeException(new StructuredTaskScope.CancelledByTimeoutException());
     }
 
     private void releasePermit() {

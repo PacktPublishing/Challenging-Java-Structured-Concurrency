@@ -58,6 +58,7 @@ public final class SensorTaskJoiner
 
     @Override
     public List<String> timeout() {
+        markCancelled();
         return result();
     }
 

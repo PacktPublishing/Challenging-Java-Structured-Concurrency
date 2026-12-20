@@ -57,6 +57,7 @@ public final class SensorTaskJoiner extends BackpressureTaskJoiner<String, List<
 
     @Override
     public List<String> timeout() {
+        cancelBackpressure();
         return result();
     }
 

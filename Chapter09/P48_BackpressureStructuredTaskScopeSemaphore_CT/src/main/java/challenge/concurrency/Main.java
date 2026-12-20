@@ -66,7 +66,7 @@ public class Main {
                 }
 
                 int sensorId = i;
-                scope.fork(() -> fetchSensorReading(sensorId));
+                joiner.fork(() -> fetchSensorReading(sensorId)); // NOT scope.fork() !!!
             }
 
             return scope.join();

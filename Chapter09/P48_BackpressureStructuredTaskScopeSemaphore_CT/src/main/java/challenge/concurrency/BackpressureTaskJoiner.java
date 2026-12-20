@@ -1,10 +1,12 @@
 package challenge.concurrency;
 
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Logger;
 
@@ -21,10 +23,11 @@ public abstract class BackpressureTaskJoiner<T, R>
     private final int maxConcurrency;
     private final String taskLabel;
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final AtomicInteger pendingCompletions = new AtomicInteger(0);
     private final AtomicLong backpressureEvents = new AtomicLong(0);
     private final Object completionLock = new Object();
 
-    private volatile StructuredTaskScope<?, ?, ?> scope;
+    private volatile StructuredTaskScope<T, ?, ?> scope;
 
     protected BackpressureTaskJoiner() {
         this("Task", DEFAULT_MAX_CONCURRENCY);
@@ -35,7 +38,6 @@ public abstract class BackpressureTaskJoiner<T, R>
     }
 
     protected BackpressureTaskJoiner(String taskLabel, int maxConcurrency) {
-
         if (maxConcurrency <= 0) {
             throw new IllegalArgumentException("maxConcurrency must be positive");
         }
@@ -45,8 +47,7 @@ public abstract class BackpressureTaskJoiner<T, R>
         this.permits = new Semaphore(maxConcurrency);
     }
 
-    public final synchronized void bindScope(StructuredTaskScope<?, ?, ?> scope) {
-
+    public final synchronized void bindScope(StructuredTaskScope<T, ?, ?> scope) {
         Objects.requireNonNull(scope, "scope");
 
         if (this.scope != null) {
@@ -56,26 +57,47 @@ public abstract class BackpressureTaskJoiner<T, R>
         this.scope = scope;
     }
 
+    public final StructuredTaskScope.Subtask<T> fork(Callable<T> task) {
+        Objects.requireNonNull(task, "task");
+
+        StructuredTaskScope<T, ?, ?> currentScope = this.scope;
+        if (currentScope == null) {
+            throw new IllegalStateException("Call bindScope() before forking subtasks");
+        }
+
+        return currentScope.fork(wrap(task));
+    }
+
+    private Callable<T> wrap(Callable<T> task) {
+        return () -> {
+            try {
+                return task.call();
+            } finally {
+                permits.release();
+            }
+        };
+    }
+
     protected final void cancelBackpressure() {
         cancelled.set(true);
     }
 
-    private boolean shouldCancel() {
+    private boolean shouldCancel(StructuredTaskScope<T, ?, ?> currentScope) {
         return cancelled.get()
-                || scope.isCancelled()
+                || currentScope.isCancelled()
                 || Thread.currentThread().isInterrupted();
     }
 
     @Override
     public final boolean onFork(StructuredTaskScope.Subtask<T> subtask) {
-
         Objects.requireNonNull(subtask, "subtask");
 
-        if (scope == null) {
+        StructuredTaskScope<T, ?, ?> currentScope = this.scope;
+        if (currentScope == null) {
             throw new IllegalStateException("Call bindScope() before forking subtasks");
         }
 
-        if (shouldCancel()) {
+        if (shouldCancel(currentScope)) {
             return true;
         }
 
@@ -84,7 +106,7 @@ public abstract class BackpressureTaskJoiner<T, R>
         if (!acquired) {
             logBackpressure();
 
-            while (!shouldCancel()) {
+            while (!shouldCancel(currentScope)) {
                 try {
                     if (permits.tryAcquire(CANCELLATION_CHECK_MILLIS, TimeUnit.MILLISECONDS)) {
                         acquired = true;
@@ -93,7 +115,6 @@ public abstract class BackpressureTaskJoiner<T, R>
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     cancelBackpressure();
-
                     return true;
                 }
             }
@@ -103,21 +124,24 @@ public abstract class BackpressureTaskJoiner<T, R>
             return true;
         }
 
-        if (shouldCancel()) {
+        if (shouldCancel(currentScope)) {
             permits.release();
-
             return true;
         }
 
+        pendingCompletions.incrementAndGet();
         return false;
     }
 
     @Override
     public final boolean onComplete(StructuredTaskScope.Subtask<T> subtask) {
-
         Objects.requireNonNull(subtask, "subtask");
 
         synchronized (completionLock) {
+            if (pendingCompletions.get() <= 0) {
+                throw new IllegalStateException("Invalid pending completion counter");
+            }
+
             boolean cancel = false;
 
             try {
@@ -131,9 +155,15 @@ public abstract class BackpressureTaskJoiner<T, R>
                     cancelBackpressure();
                 }
 
-                permits.release();
+                pendingCompletions.decrementAndGet();
             }
         }
+    }
+
+    @Override
+    public R timeout() {
+        cancelBackpressure();
+        throw new RuntimeException(new StructuredTaskScope.CancelledByTimeoutException());
     }
 
     protected boolean handleCompletion(StructuredTaskScope.Subtask<T> subtask) {
@@ -141,7 +171,6 @@ public abstract class BackpressureTaskJoiner<T, R>
     }
 
     private void logBackpressure() {
-
         long events = backpressureEvents.incrementAndGet();
 
         if (events == 1) {
@@ -165,5 +194,13 @@ public abstract class BackpressureTaskJoiner<T, R>
 
     public final int getAvailablePermits() {
         return permits.availablePermits();
+    }
+
+    public final int getPendingCompletions() {
+        return pendingCompletions.get();
+    }
+
+    public final int getMaxConcurrency() {
+        return maxConcurrency;
     }
 }
