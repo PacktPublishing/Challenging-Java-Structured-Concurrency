@@ -14,7 +14,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 
 import static java.util.concurrent.StructuredTaskScope.open;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 public class Main {
 
@@ -66,7 +68,7 @@ public class Main {
             TOTAL_OPENED.incrementAndGet();
             int active = OPEN_CONNECTIONS.incrementAndGet();
 
-            logger.info(() -> "Opended: " + conn.replicaName() + " #" + conn.connectionId()
+            logger.info(() -> "Opened: " + conn.replicaName() + " #" + conn.connectionId()
                     + " (active=" + active + ")");
 
             return conn;
@@ -112,7 +114,13 @@ public class Main {
         run("13. Empty scopes", Main::testEmptyScopes);
         run("14. Idempotent cleanup", Main::testIdempotentCleanup);
         run("15. Concurrent winner races", Main::testConcurrentWinnerRaces);
-
+        run("16. All-successful timeout rollback", Main::testAllTimeoutRollback);
+        run("17. Late acquisition following peer failure", Main::testLateAcquisitionAfterFailure);
+        run("18. Duplicate identity after transfer", Main::testDuplicateAfterTransfer);
+        run("19. All-success results preserve fork order", Main::testForkOrder);
+        run("20. Late registration cleanup handler failure", Main::testLateRegistrationCleanupFailure);
+        run("21. Null acquisition", Main::testNullAcquisition);        
+        run("22. High-concurrency randomized stress", Main::testHighConcurrencyStress);
         logger.info("\nTest Success: All tests (scenarios) passed without resource leaks.");
     }
 
@@ -475,49 +483,32 @@ public class Main {
         check(interrupted.get(), "Owner did not observe interruption");
     }
 
-    // Test 12: Two subtasks return the same resource identity. The second registration must fail.
+    // Test 12: Shared identity is never closed by the duplicate registration.
     private static void testDuplicateResourceIdentity() throws Exception {
-
         DbConnection shared = DbConnection.openConnection("shared-connection", false);
-
-        CountDownLatch firstRegistered = new CountDownLatch(1);
-
-        try (var joiner = CloseableJoiners.<DbConnection>allSuccessfulCloseable(); var scope = open(joiner)) {
-
+        try (var joiner = CloseableJoiners.<DbConnection>allSuccessfulCloseable();
+                var scope = open(joiner)) {
+            var first = scope.fork(joiner.track(() -> shared));
             scope.fork(joiner.track(() -> {
-                return shared;
-            }));
-
-            // Wait until the first resource is registered by using
-            // the first subtask's successful completion.
-            //
-            // A separate latch inside the acquisition callable would
-            // not establish that registration has completed.
-            //
-            // Instead, use a second task that returns the same resource
-            // only after the first subtask becomes successful.
-            var first = scope.fork(joiner.track(() -> {
-                return DbConnection.openConnection("independent", false);
-            }));
-
-            scope.fork(joiner.track(() -> {
+                // SUCCESS implies that track() finished registering the first result.
                 while (first.state()
                         == java.util.concurrent.StructuredTaskScope.Subtask.State.UNAVAILABLE) {
-                    Thread.onSpinWait();
+                    Thread.sleep(1);
                 }
-
-                firstRegistered.countDown();
-
+                check(first.state()
+                        == java.util.concurrent.StructuredTaskScope.Subtask.State.SUCCESS,
+                        "First registration failed unexpectedly");
                 return shared;
             }));
-
             try (var connections = scope.join()) {
                 throw new AssertionError("Expected duplicate registration failure");
             }
-
         } catch (ExecutionException e) {
-            check(e.getCause() instanceof IllegalStateException, "Expected duplicate identity failure");
+            check(e.getCause() instanceof IllegalStateException,
+                    "Expected duplicate identity failure: " + e);
         }
+        check(shared.closeAttempts().get() == 1,
+                "Duplicate identity must not close the same handle twice");
     }
 
     // Test 13: Empty scopes  
@@ -556,7 +547,7 @@ public class Main {
 
             var connections = scope.join();
 
-            connection = connections.resources().getFirst();
+            connection = connections.resources().get(0);
 
             connections.close();
             connections.close();
@@ -609,6 +600,278 @@ public class Main {
         logger.info(() -> "Completed " + iterations + " winner races.");
     }
    
+    // Test 16: The all-success policy must roll back on timeout.
+    private static void testAllTimeoutRollback() throws Exception {
+        try (var joiner = CloseableJoiners.<DbConnection>allSuccessfulCloseable();
+                var scope = open(joiner, cf -> cf.withTimeout(Duration.ofMillis(150)))) {
+            scope.fork(joiner.track(() -> DbConnection.openConnection("all-fast", false)));
+            scope.fork(joiner.track(() -> {
+                Thread.sleep(10_000);
+                return DbConnection.openConnection("all-slow", false);
+            }));
+            try (var result = scope.join()) {
+                throw new AssertionError("Expected all-resource timeout");
+            }
+        } catch (ExecutionException e) {
+            check(e.getCause() instanceof CancelledByTimeoutException,
+                    "Expected timeout for all-success policy");
+        }
+    }
+
+    // Test 17: Even after a peer fails and cancellation begins, a stubborn
+    // acquisition that finishes before close() must be rolled back.
+    private static void testLateAcquisitionAfterFailure() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch continueAcquisition = new CountDownLatch(1);
+        AtomicReference<DbConnection> late = new AtomicReference<>();
+        try (var joiner = CloseableJoiners.<DbConnection>allSuccessfulCloseable();
+                var scope = open(joiner)) {
+            scope.fork(joiner.track(() -> {
+                started.countDown();
+                awaitUninterruptibly(continueAcquisition);
+                DbConnection connection = DbConnection.openConnection("late-after-failure", false);
+                late.set(connection);
+                return connection;
+            }));
+            await(started);
+            scope.fork(joiner.track(() -> {
+                throw new IOException("Expected peer failure");
+            }));
+            try {
+                scope.join();
+                throw new AssertionError("Expected peer failure");
+            } catch (ExecutionException expected) {
+                check(expected.getCause() instanceof IOException,
+                        "Wrong peer failure: " + expected);
+            } finally {
+                continueAcquisition.countDown();
+            }
+        }
+        check(late.get() != null && late.get().closed().get(),
+                "Late result after failure was not cleaned up");
+    }
+
+    // Test 18: Registry must remember a transferred identity. A later duplicate
+    // must fail WITHOUT closing the resource now owned by the caller.
+    private static void testDuplicateAfterTransfer() throws Exception {
+        var joiner = CloseableJoiners.<DbConnection>anySuccessfulCloseable();
+        DbConnection connection = DbConnection.openConnection("transferred-handle", false);
+        try (joiner; var scope = open(joiner)) {
+            scope.fork(joiner.track(() -> connection));
+            DbConnection winner = scope.join();
+            check(winner == connection, "Wrong transferred resource");
+            try {
+                joiner.track(() -> connection).call();
+                throw new AssertionError("Expected duplicate after transfer");
+            } catch (IllegalStateException expected) {
+                check(!connection.closed().get(),
+                        "Duplicate registration closed caller-owned winner");
+            }
+            winner.close();
+        }
+        check(connection.closeAttempts().get() == 1,
+                "Transferred handle must be closed exactly once");
+    }
+
+    // Test 19: Result order is fork order, not subtask completion order.
+    private static void testForkOrder() throws Exception {
+        try (var joiner = CloseableJoiners.<DbConnection>allSuccessfulCloseable();
+                var scope = open(joiner)) {
+            scope.fork(joiner.track(() -> DbConnection.connect("first", 90, false)));
+            scope.fork(joiner.track(() -> DbConnection.connect("second", 10, false)));
+            scope.fork(joiner.track(() -> DbConnection.connect("third", 40, false)));
+            try (var connections = scope.join()) {
+                List<DbConnection> results = connections.resources();
+                check(results.size() == 3, "Wrong result count");
+                check(results.get(0).replicaName().equals("first"), "First result reordered");
+                check(results.get(1).replicaName().equals("second"), "Second result reordered");
+                check(results.get(2).replicaName().equals("third"), "Third result reordered");
+            }
+        }
+    }
+
+    // Test 20: Failure in cleanup/error handler must not hide registration
+    // failure, and every attempted connection must be accounted for.
+    private static void testLateRegistrationCleanupFailure() throws Exception {
+        AtomicInteger reported = new AtomicInteger();
+        var joiner = CloseableJoiners.<DbConnection>anySuccessfulCloseable(error -> {
+            reported.incrementAndGet();
+            throw new IllegalArgumentException("Expected handler failure");
+        });
+        joiner.close();
+        try {
+            joiner.track(() ->
+                    DbConnection.openConnection("register-after-close", true)).call();
+            throw new AssertionError("Expected closed-registry rejection");
+        } catch (IllegalStateException error) {
+            check(error.getSuppressed().length >= 1,
+                    "Cleanup details were not preserved on registration failure");
+            check(reported.get() == 1, "Close failure handler not called once");
+        } finally {
+            joiner.close();
+        }
+    }
+
+    // Test 21: Null acquisitions must be rejected without affecting ownership.
+    private static void testNullAcquisition() throws Exception {
+        try (var joiner = CloseableJoiners.<DbConnection>anySuccessfulCloseable();
+                var scope = open(joiner)) {
+            scope.fork(joiner.track(() -> null));
+            try (DbConnection winner = scope.join()) {
+                throw new AssertionError("Expected null acquisition failure");
+            }
+        } catch (ExecutionException e) {
+            check(e.getCause() instanceof NullPointerException,
+                    "Expected NullPointerException for null resource");
+        }
+    }
+    
+    // Test 22: High-concurrency virtual threads with randomized policies,
+    // latencies, failures, close errors, and timeouts.
+    private static void testHighConcurrencyStress() throws Exception {
+        final int workerThreads = 50;
+        final int iterationsPerWorker = 20;
+
+        CountDownLatch startGate = new CountDownLatch(1);
+        AtomicReference<Throwable> unexpectedFailure = new AtomicReference<>();
+        AtomicInteger completedScopes = new AtomicInteger();
+
+        List<Thread> workers = new ArrayList<>(workerThreads);
+
+        for (int w = 0; w < workerThreads; w++) {
+            final int workerId = w;
+            workers.add(Thread.ofVirtual().start(() -> {
+                try {
+                    await(startGate);
+                    ThreadLocalRandom rng = ThreadLocalRandom.current();
+
+                    for (int iter = 0; iter < iterationsPerWorker; iter++) {
+                        if (unexpectedFailure.get() != null) {
+                            return;
+                        }
+
+                        boolean useAllPolicy = rng.nextBoolean();
+                        int subtaskCount = rng.nextInt(1, 9);
+                        int timeoutMs = rng.nextInt(10, 45);
+
+                        Consumer<Exception> onCloseError = error -> {
+                            // Randomly simulate error-handler failures on cleanup
+                            if (rng.nextInt(10) == 0) {
+                                throw new IllegalArgumentException("Stress handler failure");
+                            }
+                        };
+
+                        if (useAllPolicy) {
+                            try (var joiner = CloseableJoiners.<DbConnection>allSuccessfulCloseable(onCloseError);
+                                 var scope = open(joiner, cf -> cf.withTimeout(Duration.ofMillis(timeoutMs)))) {
+
+                                for (int s = 0; s < subtaskCount; s++) {
+                                    final String name = "stress-all-w" + workerId + "-i" + iter + "-s" + s;
+                                    final int delayMs = rng.nextInt(0, 60);
+                                    final boolean failConnect = rng.nextInt(5) == 0;
+                                    final boolean failClose = rng.nextInt(6) == 0;
+                                    final boolean stubborn = rng.nextInt(8) == 0;
+
+                                    scope.fork(joiner.track(() -> acquireStressConnection(
+                                            name, delayMs, failConnect, failClose, stubborn)));
+                                }
+
+                                try (var group = scope.join()) {
+                                    for (DbConnection conn : group.resources()) {
+                                        check(!conn.closed().get(), "Transferred connection closed early");
+                                    }
+                                }
+                            } catch (ExecutionException expected) {
+                                // Expected on subtask failure or SLA timeout
+                            } catch (IllegalStateException expected) {
+                                // Expected when one or more resources fail during closeAll()
+                            }
+                        } else {
+                            try (var joiner = CloseableJoiners.<DbConnection>anySuccessfulCloseable(onCloseError);
+                                 var scope = open(joiner, cf -> cf.withTimeout(Duration.ofMillis(timeoutMs)))) {
+
+                                for (int s = 0; s < subtaskCount; s++) {
+                                    final String name = "stress-any-w" + workerId + "-i" + iter + "-s" + s;
+                                    final int delayMs = rng.nextInt(0, 60);
+                                    final boolean failConnect = rng.nextInt(3) == 0;
+                                    final boolean failClose = rng.nextInt(6) == 0;
+                                    final boolean stubborn = rng.nextInt(8) == 0;
+
+                                    scope.fork(joiner.track(() -> acquireStressConnection(
+                                            name, delayMs, failConnect, failClose, stubborn)));
+                                }
+
+                                try (DbConnection winner = scope.join()) {
+                                    check(!winner.closed().get(), "Winning connection closed early");
+                                }
+                            } catch (ExecutionException expected) {
+                                // Expected when all subtasks fail or SLA timeout expires
+                            } catch (IOException | IllegalStateException expected) {
+                                // IOException: winning connection had failClose = true
+                                // IllegalStateException: loser cleanup failed during joiner.close()
+                            }
+                        }
+
+                        completedScopes.incrementAndGet();
+                    }
+                } catch (Throwable t) {
+                    unexpectedFailure.compareAndSet(null, t);
+                }
+            }));
+        }
+
+        startGate.countDown();
+
+        for (Thread worker : workers) {
+            worker.join();
+        }
+
+        if (unexpectedFailure.get() != null) {
+            throw new AssertionError("Stress test failed unexpectedly", unexpectedFailure.get());
+        }
+
+        int expectedScopes = workerThreads * iterationsPerWorker;
+        check(completedScopes.get() == expectedScopes,
+                "Expected " + expectedScopes + " completed scopes, got " + completedScopes.get());
+
+        logger.info(() -> "Completed " + completedScopes.get() + " concurrent randomized scopes.");
+    }
+
+    private static DbConnection acquireStressConnection(
+            String name, int delayMs, boolean failConnect, boolean failClose, boolean stubborn)
+            throws InterruptedException, IOException {
+
+        if (delayMs > 0) {
+            if (stubborn) {
+                // Simulate an uninterruptible driver call that finishes after scope cancellation
+                long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMs);
+                boolean interrupted = false;
+                while (true) {
+                    long remainingNanos = deadline - System.nanoTime();
+                    if (remainingNanos <= 0) {
+                        break;
+                    }
+                    try {
+                        TimeUnit.NANOSECONDS.sleep(remainingNanos);
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                }
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            } else {
+                Thread.sleep(delayMs);
+            }
+        }
+
+        if (failConnect) {
+            throw new IOException("Simulated stress failure: " + name);
+        }
+
+        return DbConnection.openConnection(name, failClose);
+    }
+
     // Synchronization helpers.   
     private static void await(CountDownLatch latch)
             throws InterruptedException {

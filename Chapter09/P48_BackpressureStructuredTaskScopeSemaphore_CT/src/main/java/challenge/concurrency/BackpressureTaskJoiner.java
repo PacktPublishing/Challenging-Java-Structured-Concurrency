@@ -1,5 +1,7 @@
 package challenge.concurrency;
 
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Semaphore;
@@ -19,15 +21,35 @@ public abstract class BackpressureTaskJoiner<T, R>
     private static final int LOG_INTERVAL = 2_500;
     private static final long CANCELLATION_CHECK_MILLIS = 100;
 
+    private enum SubtaskPhase {
+        PERMIT_ACQUIRED,
+        RELEASED,
+        COMPLETED_AFTER_RELEASE
+    }
+
     private final Semaphore permits;
     private final int maxConcurrency;
     private final String taskLabel;
+
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
-    private final AtomicInteger pendingCompletions = new AtomicInteger(0);
+    private final AtomicInteger activePermits = new AtomicInteger(0);
+    private final AtomicInteger waitingCount = new AtomicInteger(0);
+    private final AtomicLong acceptedTasks = new AtomicLong(0);
+    private final AtomicLong completedCallbacks = new AtomicLong(0);
     private final AtomicLong backpressureEvents = new AtomicLong(0);
-    private final Object completionLock = new Object();
+
+    private final Object stateLock = new Object();
+    private final Map<StructuredTaskScope.Subtask<T>, SubtaskPhase> subtasks = new IdentityHashMap<>();
+    private final ThreadLocal<PermitTicket> currentTicket = new ThreadLocal<>();
 
     private volatile StructuredTaskScope<T, ?, ?> scope;
+
+    private static final class PermitTicket {
+
+        final AtomicBoolean permitAcquired = new AtomicBoolean(false);
+        final AtomicBoolean permitReleased = new AtomicBoolean(false);
+        StructuredTaskScope.Subtask<?> subtask;
+    }
 
     protected BackpressureTaskJoiner() {
         this("Task", DEFAULT_MAX_CONCURRENCY);
@@ -65,21 +87,41 @@ public abstract class BackpressureTaskJoiner<T, R>
             throw new IllegalStateException("Call bindScope() before forking subtasks");
         }
 
-        return currentScope.fork(wrap(task));
+        PermitTicket ticket = new PermitTicket();
+        currentTicket.set(ticket);
+        try {
+            return currentScope.fork(wrap(task, ticket));
+        } catch (Throwable forkError) {
+            // Roll back permit if onFork() acquired one before thread creation/startup failed.
+            if (ticket.permitAcquired.get()) {
+                releasePermitForTicket(ticket);
+            }
+            cancelBackpressure();
+            throw forkError;
+        } finally {
+            currentTicket.remove();
+        }
     }
 
-    private Callable<T> wrap(Callable<T> task) {
+    private Callable<T> wrap(Callable<T> task, PermitTicket ticket) {
         return () -> {
             try {
                 return task.call();
             } finally {
-                permits.release();
+                releasePermitForTicket(ticket);
             }
         };
     }
 
     protected final void cancelBackpressure() {
-        cancelled.set(true);
+        if (cancelled.compareAndSet(false, true)) {
+            // Unpark every thread currently blocked in permits.tryAcquire(...)
+            // cleanly via Semaphore permits, without synthetic thread interrupts.
+            int waiters = waitingCount.get();
+            if (waiters > 0) {
+                permits.release(waiters);
+            }
+        }
     }
 
     private boolean shouldCancel(StructuredTaskScope<T, ?, ?> currentScope) {
@@ -97,6 +139,12 @@ public abstract class BackpressureTaskJoiner<T, R>
             throw new IllegalStateException("Call bindScope() before forking subtasks");
         }
 
+        PermitTicket ticket = currentTicket.get();
+        if (ticket == null) {
+            throw new IllegalStateException(
+                    "Subtasks must be forked via BackpressureTaskJoiner.fork(), not scope.fork()");
+        }
+
         if (shouldCancel(currentScope)) {
             return true;
         }
@@ -105,18 +153,29 @@ public abstract class BackpressureTaskJoiner<T, R>
 
         if (!acquired) {
             logBackpressure();
-
-            while (!shouldCancel(currentScope)) {
-                try {
-                    if (permits.tryAcquire(CANCELLATION_CHECK_MILLIS, TimeUnit.MILLISECONDS)) {
-                        acquired = true;
-                        break;
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    cancelBackpressure();
-                    return true;
+            waitingCount.incrementAndGet();
+            try {
+                // Re-check cancellation after registering as a waiter so we never
+                // miss a concurrent cancelBackpressure() permit release.
+                if (cancelled.get()) {
+                    permits.release();
                 }
+
+                while (!shouldCancel(currentScope)) {
+                    try {
+                        if (permits.tryAcquire(CANCELLATION_CHECK_MILLIS, TimeUnit.MILLISECONDS)) {
+                            acquired = true;
+                            break;
+                        }
+                    } catch (InterruptedException e) {
+                        // 100% guaranteed to be a genuine external interruption.
+                        Thread.currentThread().interrupt();
+                        cancelBackpressure();
+                        return true;
+                    }
+                }
+            } finally {
+                waitingCount.decrementAndGet();
             }
         }
 
@@ -125,11 +184,24 @@ public abstract class BackpressureTaskJoiner<T, R>
         }
 
         if (shouldCancel(currentScope)) {
-            permits.release();
+            if (!cancelled.get()) {
+                permits.release();
+            }
             return true;
         }
 
-        pendingCompletions.incrementAndGet();
+        if (!ticket.permitAcquired.compareAndSet(false, true)) {
+            permits.release();
+            throw new IllegalStateException("Duplicate onFork invocation for the same ticket");
+        }
+
+        ticket.subtask = subtask;
+        activePermits.incrementAndGet();
+        synchronized (stateLock) {
+            subtasks.put(subtask, SubtaskPhase.PERMIT_ACQUIRED);
+        }
+        acceptedTasks.incrementAndGet();
+
         return false;
     }
 
@@ -137,13 +209,16 @@ public abstract class BackpressureTaskJoiner<T, R>
     public final boolean onComplete(StructuredTaskScope.Subtask<T> subtask) {
         Objects.requireNonNull(subtask, "subtask");
 
-        synchronized (completionLock) {
-            if (pendingCompletions.get() <= 0) {
-                throw new IllegalStateException("Invalid pending completion counter");
+        synchronized (stateLock) {
+            SubtaskPhase phase = subtasks.get(subtask);
+            if (phase == null) {
+                throw new IllegalStateException("onComplete called for an untracked subtask");
+            }
+            if (phase == SubtaskPhase.COMPLETED_AFTER_RELEASE) {
+                throw new IllegalStateException("Duplicate onComplete invocation");
             }
 
             boolean cancel = false;
-
             try {
                 cancel = handleCompletion(subtask);
                 return cancel;
@@ -154,8 +229,10 @@ public abstract class BackpressureTaskJoiner<T, R>
                 if (cancel) {
                     cancelBackpressure();
                 }
-
-                pendingCompletions.decrementAndGet();
+                completedCallbacks.incrementAndGet();
+                if (phase == SubtaskPhase.RELEASED) {
+                    subtasks.put(subtask, SubtaskPhase.COMPLETED_AFTER_RELEASE);
+                }
             }
         }
     }
@@ -164,6 +241,29 @@ public abstract class BackpressureTaskJoiner<T, R>
     public R timeout() {
         cancelBackpressure();
         throw new RuntimeException(new StructuredTaskScope.CancelledByTimeoutException());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void releasePermitForTicket(PermitTicket ticket) {
+        if (!ticket.permitReleased.compareAndSet(false, true)) {
+            return;
+        }
+
+        activePermits.decrementAndGet();
+        if (!cancelled.get()) {
+            permits.release();
+        }
+
+        if (ticket.subtask != null) {
+            synchronized (stateLock) {
+                StructuredTaskScope.Subtask<T> typedSubtask
+                        = (StructuredTaskScope.Subtask<T>) ticket.subtask;
+                SubtaskPhase current = subtasks.get(typedSubtask);
+                if (current == SubtaskPhase.PERMIT_ACQUIRED) {
+                    subtasks.put(typedSubtask, SubtaskPhase.RELEASED);
+                }
+            }
+        }
     }
 
     protected boolean handleCompletion(StructuredTaskScope.Subtask<T> subtask) {
@@ -193,11 +293,23 @@ public abstract class BackpressureTaskJoiner<T, R>
     }
 
     public final int getAvailablePermits() {
-        return permits.availablePermits();
+        return cancelled.get() ? 0 : Math.max(0, maxConcurrency - activePermits.get());
     }
 
-    public final int getPendingCompletions() {
-        return pendingCompletions.get();
+    public final int getActivePermits() {
+        return activePermits.get();
+    }
+
+    public final long getAcceptedTasks() {
+        return acceptedTasks.get();
+    }
+
+    public final long getCompletedCallbacks() {
+        return completedCallbacks.get();
+    }
+
+    public final int getUncompletedAcceptedTasks() {
+        return Math.toIntExact(acceptedTasks.get() - completedCallbacks.get());
     }
 
     public final int getMaxConcurrency() {
