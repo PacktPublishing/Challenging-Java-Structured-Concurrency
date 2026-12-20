@@ -1,5 +1,6 @@
 package challenge.concurrency;
 
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.StructuredTaskScope.Joiner;
 import static java.util.concurrent.StructuredTaskScope.open;
@@ -7,6 +8,11 @@ import java.util.concurrent.ThreadFactory;
 import java.util.logging.Logger;
 
 public class Main {
+    
+    static {
+          System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
@@ -20,10 +26,7 @@ public class Main {
         }
     }
 
-    public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+    public static void main(String[] args) throws ExecutionException, InterruptedException {    
 
         // default thread factory
         try (var scope = open(Joiner.<Object>allSuccessfulOrThrow())) {

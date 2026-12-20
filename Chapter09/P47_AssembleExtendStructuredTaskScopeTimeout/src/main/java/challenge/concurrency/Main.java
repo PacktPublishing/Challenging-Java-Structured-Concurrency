@@ -3,19 +3,19 @@ package challenge.concurrency;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.StructuredTaskScope;
-import java.util.concurrent.StructuredTaskScope.FailedException;
+import java.util.concurrent.StructuredTaskScope.CancelledByTimeoutException;
 import java.util.concurrent.StructuredTaskScope.Joiner;
 import java.util.concurrent.StructuredTaskScope.Subtask;
 import static java.util.concurrent.StructuredTaskScope.Subtask.State.FAILED;
 import static java.util.concurrent.StructuredTaskScope.Subtask.State.SUCCESS;
 import java.util.logging.Logger;
-import java.util.stream.Stream;
 
 public class Main {
 
-    private static final Logger logger = Logger.getLogger(Main.class.getName());    
-    
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
+
     private static final int PUBLIC_TIMEOUT_MILLIS = 200;
     private static final int PRIVATE_TIMEOUT_MILLIS = 300;
 
@@ -24,7 +24,7 @@ public class Main {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
 
-        String clientLocation = "123 East 55st Street"; // shared by the client
+        String clientLocation = "123 East 55th Street"; // shared by the client
 
         try {
             Charger ecsCharger = findECS(clientLocation);
@@ -32,67 +32,66 @@ public class Main {
         } catch (ECSException e) {
             logger.severe(e.toString());
             logger.severe(Arrays.toString(e.getSuppressed()));
-            
+
             Throwable[] exs = e.getSuppressed();
-            for(Throwable ex: exs) {
+            for (Throwable ex : exs) {
                 if (ex.getSuppressed().length > 0) {
-                   logger.severe(Arrays.toString(ex.getSuppressed())); 
+                    logger.severe(Arrays.toString(ex.getSuppressed()));
                 }
             }
         }
     }
 
-    public static Charger findECS(String currentLocation) throws InterruptedException {
+    public static Charger findECS(String currentLocation)
+            throws InterruptedException, ECSException {
 
-        try (var scope = StructuredTaskScope.open(new ChargeFinderScope())) {
+        try (var scope = StructuredTaskScope.open(new ChargeFinderJoiner())) {
 
             scope.fork(() -> findPrivateECS(currentLocation));
             scope.fork(() -> findPublicECS(currentLocation));
 
-            return scope.join();         
-        } catch (FailedException ex) {
-            throw (ECSException) ex.getCause();
+            return scope.join();
         }
     }
 
-    private static PrivateECS findPrivateECS(String currentLocation) throws InterruptedException {
+    private static PrivateECS findPrivateECS(String currentLocation)
+            throws InterruptedException, PrivateECSException {
 
-        try (var scope = StructuredTaskScope.open(Joiner.<PrivateECS>awaitAll(), 
+        try (var scope = StructuredTaskScope.open(Joiner.<PrivateECS>allUntil(_ -> false),
                 cf -> cf.withTimeout(Duration.ofMillis(PRIVATE_TIMEOUT_MILLIS)))) {
 
-            Subtask<PrivateECS> greenEnergySubtask = scope.fork(()
-                    -> PrivateECSLocator.greenEnergyLocator(currentLocation));
-            Subtask<PrivateECS> carElectricSubtask = scope.fork(()
-                    -> PrivateECSLocator.carElectricLocator(currentLocation));
-            Subtask<PrivateECS> electricChargeSubtask = scope.fork(()
-                    -> PrivateECSLocator.electricChargeLocator(currentLocation));
+            scope.fork(() -> PrivateECSLocator.greenEnergyLocator(currentLocation));
+            scope.fork(() -> PrivateECSLocator.carElectricLocator(currentLocation));
+            scope.fork(() -> PrivateECSLocator.electricChargeLocator(currentLocation));
 
-            scope.join();
+            List<Subtask<PrivateECS>> subtasks = scope.join();
 
-            PrivateECS ecs = Stream.of(greenEnergySubtask, carElectricSubtask, electricChargeSubtask)
+            if (scope.isCancelled()) {
+                throw new PrivateECSException(
+                        "Timed out while searching for private ECS stations",
+                        new CancelledByTimeoutException());
+            }
+
+            return subtasks.stream()
                     .filter(t -> t.state() == SUCCESS)
-                    .<PrivateECS>mapMulti((t, c) -> {
-                        c.accept((PrivateECS) t.get());
-                    })
-                    .min(Comparator.comparingDouble(PrivateECS::pricePerMin))
+                    .map(Subtask::get)
+                    .min(Comparator.comparingDouble(PrivateECS::pricePerMin)
+                            .thenComparingInt(PrivateECS::distanceKm))
                     .orElseThrow(() -> {
-                        PrivateECSException exceptionWrapper
-                                = new PrivateECSException("Private ECS exception");
-                        Stream.of(greenEnergySubtask, carElectricSubtask, electricChargeSubtask)
+                        var exceptionWrapper = new PrivateECSException("Private ECS exception");
+                        subtasks.stream()
                                 .filter(t -> t.state() == FAILED)
-                                .<Throwable>mapMulti((t, c) -> {
-                                    c.accept(t.exception());
-                                }).forEach(exceptionWrapper::addSuppressed);
-                        throw exceptionWrapper;
+                                .map(Subtask::exception)
+                                .forEach(exceptionWrapper::addSuppressed);
+                        return exceptionWrapper;
                     });
-
-            return ecs;
         }
     }
 
-    private static PublicECS findPublicECS(String currentLocation) throws InterruptedException {
+    private static PublicECS findPublicECS(String currentLocation)
+            throws InterruptedException, PublicECSException {
 
-        try (var scope = StructuredTaskScope.open(new PublicChargeFinderScope(),
+        try (var scope = StructuredTaskScope.open(new PublicChargeFinderJoiner(),
                 cf -> cf.withTimeout(Duration.ofMillis(PUBLIC_TIMEOUT_MILLIS)))) {
 
             scope.fork(() -> PublicECSLocator.ecsMotelsLocator(currentLocation));
@@ -101,8 +100,6 @@ public class Main {
             scope.fork(() -> PublicECSLocator.ecsDriveInLocator(currentLocation));
 
             return scope.join();
-        } catch (FailedException ex) {
-            throw (PublicECSException) ex.getCause();
         }
     }
 }

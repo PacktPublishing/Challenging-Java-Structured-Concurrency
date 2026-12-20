@@ -1,18 +1,24 @@
 package challenge.concurrency;
 
+import java.time.Duration;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.StructuredTaskScope.Subtask;
 import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     public static void fastTask() {
-
         logger.info("Sleep 5 seconds (fast task) ...");
         try {
-            Thread.sleep(5000);
+            Thread.sleep(Duration.ofSeconds(5));
             logger.info("Done sleeping 5 seconds (fast task) ...");
         } catch (InterruptedException ex) {
             logger.info("Fast task was interrupted ...");
@@ -23,7 +29,7 @@ public class Main {
     public static void slowTask() {
         logger.info("Sleep 10 seconds (slow task) ...");
         try {
-            Thread.sleep(10000);
+            Thread.sleep(Duration.ofSeconds(10));
             logger.info("Done sleeping 10 seconds (slow task) ...");
         } catch (InterruptedException ex) {
             logger.info("Slow task was interrupted ...");
@@ -31,33 +37,30 @@ public class Main {
         }
     }
 
-    public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+    public static void main(String[] args) throws InterruptedException, ExecutionException {
 
         try (var fastScope = StructuredTaskScope.open()) {
 
-            Subtask fastSubtask = fastScope.fork(() -> fastTask());
+            Subtask<?> fastSubtask = fastScope.fork(() -> fastTask());
 
             try (var slowScope = StructuredTaskScope.open()) {
 
-                Subtask slowSubtask = slowScope.fork(() -> slowTask());
+                Subtask<?> slowSubtask = slowScope.fork(() -> slowTask());
 
-                Subtask additionalSubtask = slowScope.fork(() -> {
-                    Thread.sleep(3000); // this is faster than the fast task
+                Subtask<?> additionalSubtask = slowScope.fork(() -> {
+                    Thread.sleep(Duration.ofSeconds(3)); // faster than the fast task
                     throw new RuntimeException("Additional task failed ...");
                 });
 
                 slowScope.join();
 
-                logger.info(() -> "Slow subtask state:" + slowSubtask.state());
-                logger.info(() -> "Additional subtask state:" + additionalSubtask.state());
-            } 
+                logger.info(() -> "Slow subtask state: " + slowSubtask.state());
+                logger.info(() -> "Additional subtask state: " + additionalSubtask.state());
+            }
 
             fastScope.join();
 
-            logger.info(() -> "Fast subtask state:" + fastSubtask.state());
+            logger.info(() -> "Fast subtask state: " + fastSubtask.state());
         }
     }
 }

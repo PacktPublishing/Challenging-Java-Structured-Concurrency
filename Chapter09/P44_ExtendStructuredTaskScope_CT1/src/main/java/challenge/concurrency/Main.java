@@ -2,7 +2,6 @@ package challenge.concurrency;
 
 import java.util.Arrays;
 import java.util.concurrent.StructuredTaskScope;
-import java.util.concurrent.StructuredTaskScope.FailedException;
 import java.util.logging.Logger;
 
 public class Main {
@@ -14,49 +13,47 @@ public class Main {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
 
-        String clientLocation = "123 East 55st Street"; // shared by the client
+        String clientLocation = "123 East 55th Street"; // shared by the client
 
         try {
             PrivateECS privateEcs = findPrivateECS(clientLocation);
             logger.info(privateEcs.toString());
         } catch (PrivateECSException e) {
-            logger.severe(Arrays.toString(e.getSuppressed()));
+            logger.severe(() -> e.getMessage() + " -> " + Arrays.toString(e.getSuppressed()));
         }
-        
-        try{
+
+        try {
             PublicECS publicEcs = findPublicECS(clientLocation);
             logger.info(publicEcs.toString());
         } catch (PublicECSException e) {
-            logger.severe(Arrays.toString(e.getSuppressed()));
-        }                
+            logger.severe(() -> e.getMessage() + " -> " + Arrays.toString(e.getSuppressed()));
+        }
     }
 
-    public static PrivateECS findPrivateECS(String currentLocation) throws InterruptedException {
+    public static PrivateECS findPrivateECS(String currentLocation)
+            throws InterruptedException, PrivateECSException {
 
-        try (var scope = StructuredTaskScope.open(new PrivateChargeFinderScope())) {
+        try (var scope = StructuredTaskScope.open(new PrivateChargeFinderJoiner())) {
 
             scope.fork(() -> PrivateECSLocator.greenEnergyLocator(currentLocation));
             scope.fork(() -> PrivateECSLocator.carElectricLocator(currentLocation));
             scope.fork(() -> PrivateECSLocator.electricChargeLocator(currentLocation));
 
             return scope.join();
-        } catch (FailedException e) {            
-            throw (PrivateECSException) e.getCause();
         }
     }
 
-    public static PublicECS findPublicECS(String currentLocation) throws InterruptedException {
+    public static PublicECS findPublicECS(String currentLocation)
+            throws InterruptedException, PublicECSException {
 
-        try (var scope = StructuredTaskScope.open(new PublicChargeFinderScope())) {
-            
+        try (var scope = StructuredTaskScope.open(new PublicChargeFinderJoiner())) {
+
             scope.fork(() -> PublicECSLocator.ecsMotelsLocator(currentLocation));
             scope.fork(() -> PublicECSLocator.ecsHighwayLocator(currentLocation));
-            scope.fork(() -> PublicECSLocator.ecsMallParkingLocator(currentLocation));            
+            scope.fork(() -> PublicECSLocator.ecsMallParkingLocator(currentLocation));
             scope.fork(() -> PublicECSLocator.ecsDriveInLocator(currentLocation));
-            
-            return scope.join();                                          
-        } catch (FailedException e) {            
-            throw (PublicECSException) e.getCause();
+
+            return scope.join();
         }
     }
 }

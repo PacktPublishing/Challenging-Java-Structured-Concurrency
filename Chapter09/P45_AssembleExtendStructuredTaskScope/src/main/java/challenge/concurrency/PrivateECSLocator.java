@@ -8,7 +8,7 @@ public final class PrivateECSLocator {
         
         Random random = new Random();
         boolean availableECS = random.nextBoolean();
-        
+       
         if(availableECS) {
             
             Thread.sleep(random.nextInt(500)); // simulate network frictions

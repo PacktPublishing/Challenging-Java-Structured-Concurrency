@@ -12,7 +12,7 @@ public final class PublicECSLocator {
         
         Random random = new Random();
         boolean availableECS = random.nextBoolean();
-        
+      
         if(availableECS) {
             
             Thread.sleep(random.nextInt(500)); // simulate network frictions
@@ -62,7 +62,7 @@ public final class PublicECSLocator {
         
         Random random = new Random();
         boolean availableECS = random.nextBoolean();
-        
+       
         if(availableECS) {
             
             Thread.sleep(random.nextInt(500)); // simulate network frictions
@@ -87,7 +87,7 @@ public final class PublicECSLocator {
         
         Random random = new Random();
         boolean availableECS = random.nextBoolean();
-        
+       
         if(availableECS) {
             
             Thread.sleep(random.nextInt(500)); // simulate network frictions
