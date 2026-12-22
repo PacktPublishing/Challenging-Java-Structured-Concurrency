@@ -1,31 +1,33 @@
 package challenge.concurrency;
 
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.StructuredTaskScope.CancelledByTimeoutException;
 import java.util.concurrent.StructuredTaskScope.Joiner;
 import java.util.concurrent.StructuredTaskScope.Subtask;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
-/**
- * Scope-owned resource joiners. Usage: try (var joiner = ...; var scope =
- * StructuredTaskScope.open(joiner)) { scope.fork(joiner.track(...)); ... }
- * Every successful acquisition MUST be returned through track(), and a
- * transferred result MUST be closed by its caller.
- * Requires JDK 27 preview structured-concurrency API.
- */
 public final class CloseableJoiners {
 
-    private CloseableJoiners() {
-    }
+    private static final int MAX_SUPPRESSED_FAILURES = 16;
+
+    private CloseableJoiners() {}
 
     public static <T extends AutoCloseable> FirstAutoCloseableJoiner<T>
             anySuccessfulCloseable() {
@@ -50,11 +52,38 @@ public final class CloseableJoiners {
     private static final class ResourceRegistry<T extends AutoCloseable>
             implements AutoCloseable {
 
-        // Keep all identities, including transferred ones. A late duplicate
-        // must NEVER be mistaken for a newly acquired unowned resource.
-        private enum Ownership { OWNED, TRANSFERRED, CLOSED }
+        private static final class WeakIdentityKey<T> extends WeakReference<T> {
+            private final int hash;
 
-        private final IdentityHashMap<T, Ownership> resources = new IdentityHashMap<>();
+            private WeakIdentityKey(T referent, ReferenceQueue<T> queue) {
+                super(referent, queue);
+                this.hash = System.identityHashCode(referent);
+            }
+
+            @Override
+            public int hashCode() {
+                return hash;
+            }
+
+            @Override
+            public boolean equals(Object obj) {
+                
+                if (this == obj) {
+                    return true;
+                }
+                
+                if (!(obj instanceof WeakIdentityKey<?> other)) {
+                    return false;
+                }
+                
+                T current = get();
+                return current != null && current == other.get();
+            }
+        }
+
+        private final IdentityHashMap<T, Boolean> owned = new IdentityHashMap<>();
+        private final Map<WeakIdentityKey<T>, Boolean> transferred = new HashMap<>();
+        private final ReferenceQueue<T> refQueue = new ReferenceQueue<>();
         private final Consumer<? super Exception> onCloseError;
         private boolean closed;
 
@@ -62,27 +91,48 @@ public final class CloseableJoiners {
             this.onCloseError = Objects.requireNonNull(onCloseError);
         }
 
-        private synchronized void register(T resource) {
-            Objects.requireNonNull(resource, "A successful subtask returned null");
-            if (resources.containsKey(resource)) {
-                throw new IllegalStateException(
-                        "Resource identity was already registered or transferred");
+        private void expungeStaleEntries() {
+            
+            Reference<? extends T> ref;
+            while ((ref = refQueue.poll()) != null) {
+                transferred.remove(ref);
             }
+        }
+
+        private boolean isTracked(T resource) {
+            
+            if (owned.containsKey(resource)) {
+                return true;
+            }
+            
+            expungeStaleEntries();
+            
+            return transferred.containsKey(new WeakIdentityKey<>(resource, null));
+        }
+
+        private synchronized void register(T resource) {
+            
+            Objects.requireNonNull(resource, "A successful subtask returned null");
+            
             if (closed) {
                 throw new IllegalStateException("Resource registry already closed");
             }
-            resources.put(resource, Ownership.OWNED);
+            
+            if (isTracked(resource)) {
+                throw new IllegalStateException("Resource identity was already registered or transferred");
+            }
+            
+            owned.put(resource, Boolean.TRUE);
         }
 
-        // Failure handling is centralized in track(): register() never closes.
-        // Inspect and decide under the same monitor as registration/transfer.
         private void cleanupFailedRegistration(T resource, Throwable original) {
+            
             boolean unregistered;
+            
             synchronized (this) {
-                // If an independent subtask already registered this identity,
-                // never close it here, even when the registry has closed.
-                unregistered = !resources.containsKey(resource);
+                unregistered = !isTracked(resource);
             }
+            
             if (unregistered) {
                 try {
                     closeAll(List.of(resource), onCloseError);
@@ -90,60 +140,72 @@ public final class CloseableJoiners {
                     if (closeFailure != original) {
                         try {
                             original.addSuppressed(closeFailure);
-                        } catch (Throwable suppressionError) {
-                            // Preserve the original failure if diagnostic
-                            // attachment itself encounters a secondary failure.
-                        }
+                        } catch (Throwable suppressionError) {}
                     }
                 }
             }
         }
 
         private synchronized void transfer(T resource) {
-            if (closed || resources.get(resource) != Ownership.OWNED) {
+            
+            if (closed || owned.remove(resource) == null) {
                 throw new IllegalStateException("Resource is not owned by the registry");
             }
-            resources.put(resource, Ownership.TRANSFERRED);
+            
+            expungeStaleEntries();
+            
+            transferred.put(new WeakIdentityKey<>(resource, refQueue), Boolean.TRUE);
         }
 
         private synchronized void transferAll(List<T> acquired) {
+            
             if (closed) {
                 throw new IllegalStateException("Resource registry already closed");
             }
+            
             IdentityHashMap<T, Boolean> seen = new IdentityHashMap<>();
             for (T resource : acquired) {
+                
                 if (seen.put(resource, Boolean.TRUE) != null) {
                     throw new IllegalStateException("Duplicate result resource identity");
                 }
-                if (resources.get(resource) != Ownership.OWNED) {
+                
+                if (!owned.containsKey(resource)) {
                     throw new IllegalStateException("Result resource is not owned by the registry");
                 }
             }
-            // Changing enum values of existing keys does not allocate new entries.
+            
+            expungeStaleEntries();
+            
             for (T resource : acquired) {
-                resources.put(resource, Ownership.TRANSFERRED);
+                owned.remove(resource);
+                transferred.put(new WeakIdentityKey<>(resource, refQueue), Boolean.TRUE);
             }
         }
 
         @Override
         public void close() {
-            List<T> remaining = new ArrayList<>();
+            
+            List<T> remaining;
+            
             synchronized (this) {
+                
                 if (closed) {
                     return;
                 }
-                // Prepare the snapshot BEFORE marking the registry closed.
-                for (var entry : resources.entrySet()) {
-                    if (entry.getValue() == Ownership.OWNED) {
-                        remaining.add(entry.getKey());
-                    }
-                }
+                
                 closed = true;
-                for (T resource : remaining) {
-                    resources.put(resource, Ownership.CLOSED);
+                
+                remaining = new ArrayList<>(owned.keySet());
+                
+                owned.clear();
+                transferred.clear();
+                
+                while (refQueue.poll() != null) {
+                   // Drain queue so GC can do its job
                 }
             }
-            // Do not hold registry monitor while running arbitrary close().
+            
             closeAll(remaining, onCloseError);
         }
     }
@@ -158,32 +220,40 @@ public final class CloseableJoiners {
         }
 
         public final Callable<T> track(Callable<T> task) {
+            
             Objects.requireNonNull(task);
+            
             return () -> {
-                T acquired = Objects.requireNonNull(task.call(),
-                        "A successful subtask returned null");
-                // register() assumes custody or closes this uniquely acquired
-                // resource on failure. It never closes a known shared identity.
+                
+                T acquired = Objects.requireNonNull(task.call(), "A successful subtask returned null");
+                
                 try {
                     registry.register(acquired);
                 } catch (Throwable registrationFailure) {
-                    // Also covers exceptions raised at monitor entry, before
-                    // register() executes any Java statement.
+                    
                     try {
                         registry.cleanupFailedRegistration(acquired, registrationFailure);
                     } catch (Throwable cleanupFailure) {
+                        
                         if (cleanupFailure != registrationFailure) {
                             try {
                                 registrationFailure.addSuppressed(cleanupFailure);
-                            } catch (Throwable ignored) {
-                                // Do not replace the original failure.
-                            }
+                            } catch (Throwable ignored) {}
                         }
                     }
+                    
                     throw registrationFailure;
                 }
+                
                 return acquired;
             };
+        }
+
+        public final Subtask<T> forkTracked(StructuredTaskScope<? super T, ?, ?> scope, Callable<T> task) {
+            
+            Objects.requireNonNull(scope);
+            
+            return scope.fork(track(task));
         }
 
         protected final void transfer(T resource) {
@@ -194,9 +264,16 @@ public final class CloseableJoiners {
             registry.transferAll(resources);
         }
 
+        protected void onJoinerClose() {}
+
         @Override
         public final void close() {
-            registry.close();
+            
+            try {
+                onJoinerClose();
+            } finally {
+                registry.close();
+            }
         }
     }
 
@@ -204,7 +281,11 @@ public final class CloseableJoiners {
             extends CloseableJoiner<T, T> {
 
         private final AtomicReference<T> winner = new AtomicReference<>();
-        private final ConcurrentLinkedQueue<Throwable> failures = new ConcurrentLinkedQueue<>();
+        private final AtomicBoolean winnerObserved = new AtomicBoolean();
+        private final AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+        private final ConcurrentLinkedQueue<Throwable> suppressedFailures =
+                new ConcurrentLinkedQueue<>();
+        private final AtomicInteger failureCount = new AtomicInteger();
 
         private FirstAutoCloseableJoiner(Consumer<? super Exception> onCloseError) {
             super(onCloseError);
@@ -212,10 +293,30 @@ public final class CloseableJoiners {
 
         @Override
         public boolean onComplete(Subtask<T> subtask) {
+            
             return switch (subtask.state()) {
-                case SUCCESS -> winner.compareAndSet(null, subtask.get());
+                
+                case SUCCESS -> {
+                    if (winnerObserved.compareAndSet(false, true)) {
+                        winner.set(subtask.get());
+                        clearFailures();
+                        
+                        yield true;
+                    }
+                    
+                    yield false;
+                }
                 case FAILED -> {
-                    failures.add(subtask.exception());
+                    if (!winnerObserved.get()) {
+                        
+                        Throwable ex = subtask.exception();
+                        
+                        if (!firstFailure.compareAndSet(null, ex)
+                                && failureCount.incrementAndGet() <= MAX_SUPPRESSED_FAILURES) {
+                            suppressedFailures.add(ex);
+                        }
+                    }
+                    
                     yield false;
                 }
                 case UNAVAILABLE -> false;
@@ -224,90 +325,162 @@ public final class CloseableJoiners {
 
         @Override
         public T result() throws ExecutionException {
-            T value = winner.get();
+            
+            T value = winner.getAndSet(null);
+            
             if (value != null) {
+                clearFailures();
                 transfer(value);
                 return value;
             }
-            Throwable first = failures.poll();
+            
+            if (winnerObserved.get()) {
+                throw new IllegalStateException("Resource is not owned by the registry");
+            }
+            
+            Throwable first = firstFailure.getAndSet(null);
+            
             if (first == null) {
+                
+                clearFailures();
                 throw new ExecutionException(
                         new NoSuchElementException("No subtasks completed successfully"));
             }
+            
             ExecutionException ex = new ExecutionException("All subtasks failed", first);
+            
             Throwable next;
-            while ((next = failures.poll()) != null) {
+            
+            while ((next = suppressedFailures.poll()) != null) {
+            
                 if (next != first) {
                     ex.addSuppressed(next);
                 }
             }
+            
+            int dropped = failureCount.getAndSet(0) - MAX_SUPPRESSED_FAILURES;
+            if (dropped > 0) {
+                ex.addSuppressed(new IllegalStateException(dropped + " additional subtask failure(s) omitted"));
+            }
+            
             throw ex;
         }
 
         @Override
         public T timeout() throws ExecutionException {
-            T value = winner.get();
+            
+            clearFailures();
+            
+            T value = winner.getAndSet(null);
+            
             if (value != null) {
                 transfer(value);
                 return value;
             }
+            
+            if (winnerObserved.get()) {
+                throw new IllegalStateException("Resource is not owned by the registry");
+            }
+            
             throw new ExecutionException(new CancelledByTimeoutException());
+        }
+
+        @Override
+        protected void onJoinerClose() {
+            
+            winner.set(null);
+            
+            clearFailures();
+        }
+
+        private void clearFailures() {
+            
+            firstFailure.set(null);
+            suppressedFailures.clear();
+            failureCount.set(0);
         }
     }
 
     public static final class AllAutoCloseableJoiner<T extends AutoCloseable>
             extends CloseableJoiner<T, CloseableGroup<T>> {
 
-        // onFork runs on the owner thread, so insertion order is fork order.
         private final ConcurrentLinkedQueue<Subtask<T>> subtasks = new ConcurrentLinkedQueue<>();
         private final AtomicReference<Throwable> firstFailure = new AtomicReference<>();
         private final Consumer<? super Exception> onCloseError;
 
         private AllAutoCloseableJoiner(Consumer<? super Exception> onCloseError) {
+            
             super(onCloseError);
             this.onCloseError = Objects.requireNonNull(onCloseError);
         }
 
         @Override
         public boolean onFork(Subtask<T> subtask) {
-            subtasks.add(subtask);
+            
+            if (firstFailure.get() == null) {
+                subtasks.add(subtask);
+            }
+            
             return false;
         }
 
         @Override
         public boolean onComplete(Subtask<T> subtask) {
+            
             return switch (subtask.state()) {
+                
                 case SUCCESS -> false;
                 case FAILED -> {
                     firstFailure.compareAndSet(null, subtask.exception());
+                    subtasks.clear();
+                    
                     yield true;
-                }
+                }                
                 case UNAVAILABLE -> false;
             };
         }
 
         @Override
         public CloseableGroup<T> result() throws ExecutionException {
-            Throwable failure = firstFailure.get();
-            if (failure != null) {
-                throw new ExecutionException(failure);
-            }
-            List<T> results = new ArrayList<>(subtasks.size());
-            for (Subtask<T> subtask : subtasks) {
-                if (subtask.state() != Subtask.State.SUCCESS) {
-                    throw new ExecutionException(new IllegalStateException(
-                            "Not all subtasks completed successfully"));
+            
+            try {
+                Throwable failure = firstFailure.getAndSet(null);
+                
+                if (failure != null) {
+                    throw new ExecutionException(failure);
                 }
-                results.add(subtask.get());
+                
+                List<T> results = new ArrayList<>(subtasks.size());
+                for (Subtask<T> subtask : subtasks) {
+                    if (subtask.state() != Subtask.State.SUCCESS) {
+                        throw new ExecutionException(new IllegalStateException("Not all subtasks completed successfully"));
+                    }
+                    
+                    results.add(subtask.get());
+                }
+                
+                CloseableGroup<T> group = new CloseableGroup<>(results, onCloseError);
+                transferAll(results);
+                
+                return group;
+            } finally {
+                subtasks.clear();
             }
-            CloseableGroup<T> group = new CloseableGroup<>(results, onCloseError);
-            transferAll(results);
-            return group;
         }
 
         @Override
         public CloseableGroup<T> timeout() throws ExecutionException {
+            
+            subtasks.clear();
+            firstFailure.set(null);
             throw new ExecutionException(new CancelledByTimeoutException());
+        }
+
+        @Override
+        protected void onJoinerClose() {
+            
+            subtasks.clear();
+            firstFailure.set(null);
         }
     }
 
@@ -320,6 +493,7 @@ public final class CloseableJoiners {
 
         private CloseableGroup(List<T> resources,
                 Consumer<? super Exception> onCloseError) {
+            
             this.resources = Collections.unmodifiableList(new ArrayList<>(resources));
             this.onCloseError = Objects.requireNonNull(onCloseError);
         }
@@ -330,42 +504,53 @@ public final class CloseableJoiners {
 
         @Override
         public void close() {
+            
             synchronized (this) {
                 if (closed) {
                     return;
                 }
                 closed = true;
             }
-            closeAll(resources, onCloseError);
+            
+            closeAll(resources.reversed(), onCloseError);
         }
     }
 
     private static void closeAll(List<? extends AutoCloseable> resources,
             Consumer<? super Exception> onCloseError) {
+        
         IdentityHashMap<AutoCloseable, Boolean> seen = new IdentityHashMap<>();
         List<Throwable> failures = new ArrayList<>();
+        
         int closeFailures = 0;
         int handlerFailures = 0;
         boolean interrupted = Thread.currentThread().isInterrupted();
+        
         try {
             for (AutoCloseable resource : resources) {
+                
                 if (resource == null || seen.put(resource, Boolean.TRUE) != null) {
                     continue;
                 }
+                
                 try {
                     resource.close();
                 } catch (Throwable error) {
                     closeFailures++;
                     failures.add(error);
+                    
                     if (error instanceof InterruptedException) {
                         interrupted = true;
                     }
+                    
                     if (error instanceof Exception exception) {
+                        
                         try {
                             onCloseError.accept(exception);
                         } catch (Throwable handlerError) {
                             handlerFailures++;
                             failures.add(handlerError);
+                            
                             if (handlerError instanceof InterruptedException) {
                                 interrupted = true;
                             }
@@ -373,13 +558,17 @@ public final class CloseableJoiners {
                     }
                 }
             }
+            
             if (!failures.isEmpty()) {
+                
                 IllegalStateException ex = new IllegalStateException(
                         "Failed to close " + closeFailures + " resource(s); error handler failed "
                         + handlerFailures + " time(s)");
+                
                 for (Throwable failure : failures) {
                     ex.addSuppressed(failure);
                 }
+                
                 throw ex;
             }
         } finally {
