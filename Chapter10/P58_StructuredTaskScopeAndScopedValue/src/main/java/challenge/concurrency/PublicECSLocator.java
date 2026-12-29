@@ -11,6 +11,10 @@ import java.util.logging.Logger;
 public final class PublicECSLocator {
 
     private static final Logger logger = Logger.getLogger(PublicECSLocator.class.getName());
+    
+    private PublicECSLocator() {
+        throw new AssertionError("Cannot be instantiated");
+    }
 
     public static List<PublicECS> ecsHighwayLocator() throws InterruptedException {
 
@@ -96,7 +100,7 @@ public final class PublicECSLocator {
             return listOfEcs;
         }
 
-        throw new PublicECSException("No charging stations are available in the parking motels near the location, " + clientLocationParam);
+        throw new PublicECSException("No charging stations are available near the motels near the location, " + clientLocationParam);
     }
 
     public static List<PublicECS> ecsDriveInLocator() throws InterruptedException {
