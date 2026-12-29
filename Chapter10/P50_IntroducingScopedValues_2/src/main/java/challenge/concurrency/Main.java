@@ -1,10 +1,16 @@
 package challenge.concurrency;
 
 import java.io.IOException;
+import java.lang.ScopedValue.CallableOp;
 import java.lang.ScopedValue.Carrier;
 import java.util.logging.Logger;
 
 public class Main {
+    
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
     
@@ -34,20 +40,17 @@ public class Main {
         return true;
     }
 
-    public static void main(String[] args) throws Exception {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");                       
+    public static void main(String[] args) throws Exception {                               
                       
         logger.info("ScopedValue/Runnable");
         logger.info("--------------------");        
                 
         taskNoReturn();                                                         // Not bound
         
-        ScopedValue.where(SV, "Bumfuzzle!").run(() -> taskNoReturn());          // Bumfuzzle!       
+        ScopedValue.where(SV, "Bumfuzzle!").run(Main::taskNoReturn);            // Bumfuzzle!       
         
         Carrier cr = ScopedValue.where(SV, "Bumfuzzle!");
-        cr.run(() -> taskNoReturn());                                           // Bumfuzzle!
+        cr.run(Main::taskNoReturn);                                             // Bumfuzzle!
         
         taskNoReturn();                                                         // Not bound        
         
@@ -57,27 +60,25 @@ public class Main {
         
         taskWithReturn();                                                       // Not bound
         
-        ScopedValue.CallableOp<Boolean, Exception> twr = () -> taskWithReturn(); 
+        CallableOp<Boolean, RuntimeException> twr = Main::taskWithReturn; 
         twr.call();                                                             // Not bound
         ScopedValue.where(SV, "Bumfuzzle!").call(twr);                          // Bumfuzzle!
         
-        ScopedValue.where(SV, "Bumfuzzle!").call(() -> taskWithReturn());       // Bumfuzzle!        
+        ScopedValue.where(SV, "Bumfuzzle!").call(Main::taskWithReturn);         // Bumfuzzle!        
         
         Carrier cc = ScopedValue.where(SV, "Bumfuzzle!");                     
-        cc.call(() -> taskWithReturn());                                        // Bumfuzzle! 
+        cc.call(Main::taskWithReturn);                                          // Bumfuzzle! 
         
         taskWithReturn();                                                       // Not bound
         
-        ScopedValue.CallableOp<Boolean, IOException> twre = () -> {
-            try {
-                return taskWithReturnAndExc();
-            } catch (IOException ex) {
-                logger.severe(ex.toString());
-            }
-            return false;
-        }; 
+        CallableOp<Boolean, IOException> twre = Main::taskWithReturnAndExc; 
         twre.call();                                                            // Not bound
         ScopedValue.where(SV, "bumfuzzle.txt").call(twre);                      // bumfuzzle.txt
-        ScopedValue.where(SV, "Bumfuzzle!").call(twre);                         // Bumfuzzle! / java.io.IOException: The file name doesn't match                
+
+        try {
+            ScopedValue.where(SV, "Bumfuzzle!").call(twre);                     // throws IOException
+        } catch (IOException ex) {
+            logger.severe(ex.toString());                                       // Bumfuzzle! / java.io.IOException: The file name doesn't match
+        }
     }  
 }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>java.modern.challenge</groupId>
+    <artifactId>P56_ScopedValueDbConnection_CT1</artifactId>
+    <version>1.0</version>
+    <packaging>jar</packaging>
+    <properties> 
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.source>27</maven.compiler.source>
+        <maven.compiler.target>27</maven.compiler.target> 
+        <oracle.version>23.26.0.0.0</oracle.version>       
+    </properties>
+    <name>P56_ScopedValueDbConnection_CT1</name>  
+    
+    <dependencies>       
+        <dependency>
+            <groupId>com.oracle.database.jdbc</groupId>
+            <artifactId>ojdbc11</artifactId>
+            <version>${oracle.version}</version>
+        </dependency>
+    </dependencies>  
+</project>

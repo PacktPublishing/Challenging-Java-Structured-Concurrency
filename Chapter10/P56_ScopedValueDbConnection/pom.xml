@@ -7,8 +7,8 @@
     <packaging>jar</packaging>
     <properties> 
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <maven.compiler.source>26</maven.compiler.source>
-        <maven.compiler.target>26</maven.compiler.target> 
+        <maven.compiler.source>27</maven.compiler.source>
+        <maven.compiler.target>27</maven.compiler.target> 
         <oracle.version>23.26.0.0.0</oracle.version>       
     </properties>
     <name>P56_ScopedValueDbConnection</name>  

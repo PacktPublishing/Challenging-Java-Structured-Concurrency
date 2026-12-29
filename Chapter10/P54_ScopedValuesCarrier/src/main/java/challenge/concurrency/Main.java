@@ -4,6 +4,11 @@ import java.lang.ScopedValue.Carrier;
 import java.util.logging.Logger;
 
 public class Main {
+    
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
@@ -12,30 +17,35 @@ public class Main {
 
     public static void login() {
         logger.info(SV.get());
-        ScopedValue.where(SV, "user"); // this returns another Carrier
+        carrier.where(SV, "user"); // tests immutability on 'carrier' (doesn't mutate or bind)
         logger.info(SV.get());
-        
-        Thread.ofVirtual().start(() -> carrier.run(() -> User.user()));
+
+        try {            
+            Thread.ofVirtual().start(() -> carrier.run(User::user)).join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     public static void logout() {
-        Thread.ofVirtual().start(() -> carrier.run(() -> logger.info(SV.get())));
+        try {           
+            Thread.ofVirtual().start(() -> carrier.run(() -> logger.info(SV.get()))).join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         User.user();
     }
 
     public static void main(String[] args) throws InterruptedException {
 
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+        carrier.run(Main::login); // reuses 'carrier' consistently
+        carrier.run(Main::logout);
+        carrier.run(User::user);
 
-        ScopedValue.where(SV, "Anonymous").run(() -> login());
-        carrier.run(() -> logout());
-        carrier.run(() -> User.user());
-
-        Thread.ofVirtual().start(() -> { // Thread.ofPlatform()
-            carrier.run(() -> login());
-            carrier.run(() -> logout());
-            carrier.run(() -> User.user());
+        Thread.ofVirtual().start(() -> {
+            carrier.run(Main::login);
+            carrier.run(Main::logout);
+            carrier.run(User::user);
         }).join();
     }
 }

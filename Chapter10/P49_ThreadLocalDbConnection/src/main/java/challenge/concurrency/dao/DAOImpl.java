@@ -1,5 +1,6 @@
 package challenge.concurrency.dao;
 
+import java.sql.Connection;
 import java.util.logging.Logger;
 
 public final class DAOImpl implements DAO {
@@ -8,12 +9,11 @@ public final class DAOImpl implements DAO {
 
     @Override
     public void sqlOperation1() {
-
         try {
-            DatabaseConnection.openDbConnection();
+            Connection conn = DatabaseConnection.openDbConnection();
 
             logger.info(() -> "Executing SQL operation 1 using connection: "
-                    + DatabaseConnection.dbConn.get() + " by " + Thread.currentThread().toString());
+                    + conn + " by " + Thread.currentThread());
         } finally {
             DatabaseConnection.closeDbConnection();
         }
@@ -21,12 +21,11 @@ public final class DAOImpl implements DAO {
 
     @Override
     public void sqlOperation2() {
-
         try {
-            DatabaseConnection.openDbConnection();
+            Connection conn = DatabaseConnection.openDbConnection();
 
             logger.info(() -> "Executing SQL operation 2 using connection: "
-                    + DatabaseConnection.dbConn.get() + " by " + Thread.currentThread().toString());
+                    + conn + " by " + Thread.currentThread());
         } finally {
             DatabaseConnection.closeDbConnection();
         }

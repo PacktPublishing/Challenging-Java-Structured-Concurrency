@@ -1,7 +1,9 @@
 package challenge.concurrency.dao;
 
-sealed interface DAO permits DAOImpl {
+public sealed interface DAO permits DAOImpl {
 
-    public void sqlOperation1();
-    public void sqlOperation2();
+    void sqlOperation1();
+    void sqlOperation2();
 }
+
+

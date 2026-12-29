@@ -1,17 +1,16 @@
 package challenge.concurrency;
 
 import challenge.concurrency.dao.DAOImpl;
-import java.util.logging.Logger;
 
-public class Main {
-
-    private static final Logger logger = Logger.getLogger(Main.class.getName());
-
-    public static void main(String[] args) throws InterruptedException {
-
+public class Main {   
+    
+    static {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
+    public static void main(String[] args) throws InterruptedException {
+        
         DAOImpl dao = new DAOImpl();
 
         Thread dbClient1Thread = Thread.ofVirtual().start(() -> { // Thread.ofPlatform()   
