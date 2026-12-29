@@ -1,50 +1,33 @@
 package challenge.concurrency;
 
 import challenge.concurrency.transaction.TransactionManagement;
-import challenge.concurrency.transaction.TransactionContext;
-import java.sql.SQLException;
+import java.util.logging.Logger;
 
 public class Main {
 
-    public static void main(String[] args) throws InterruptedException {
-
+    static {
         System.setProperty("java.util.logging.SimpleFormatter.format",
                 "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
-        Thread transaction1Thread = Thread.ofVirtual().start(() -> { // Thread.ofPlatform()                            
-            ScopedValue.where(TransactionContext.TRANSACTION_ID, IdGenerator.fetchStringId()).run(() -> {
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
 
-                try {
-                    TransactionManagement.begin();
-                    TransactionManagement.commit();
-                } catch (SQLException ex) {
-                    try {
-                        TransactionManagement.rollback();
-                    } catch (SQLException ex1) {
-                        // handle rollback exception
-                    }
-                }
-            });
-        });
+    public static void main(String[] args) throws InterruptedException {
 
-        Thread transaction2Thread = Thread.ofVirtual().start(() -> { // Thread.ofPlatform()                            
-            ScopedValue.where(TransactionContext.TRANSACTION_ID, IdGenerator.fetchStringId()).run(() -> {
-
-                try {
-                    TransactionManagement.begin();
-                    TransactionManagement.commit();
-                } catch (SQLException ex) {
-                    try {
-                        TransactionManagement.rollback();
-                    } catch (SQLException ex1) {
-                        // handle rollback exception
-                    }
-                }
-
-            });
-        });
+        Thread transaction1Thread = Thread.ofVirtual().start(Main::executeTransaction); // or Thread.ofPlatform()
+        Thread transaction2Thread = Thread.ofVirtual().start(Main::executeTransaction); // or Thread.ofPlatform()
 
         transaction1Thread.join();
         transaction2Thread.join();
+    }
+
+    private static void executeTransaction() {
+        TransactionManagement.executeInTransaction(() -> {
+            
+            // any method called inside this dynamic scope sees the bound transaction ID
+            logger.info(() -> "Executing business logic in transaction "
+                    + TransactionManagement.currentTransactionId()
+                    + " | " + Thread.currentThread());
+        });
     }
 }

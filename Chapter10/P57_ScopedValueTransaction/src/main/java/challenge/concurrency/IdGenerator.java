@@ -2,13 +2,13 @@ package challenge.concurrency;
 
 import java.util.UUID;
 
-final class IdGenerator {   
+public final class IdGenerator {   
     
     private IdGenerator() {
         throw new AssertionError("Cannot be instantiated");
     }
     
-    static String fetchStringId() {
+    public static String fetchStringId() {
         return UUID.randomUUID().toString();
     }    
 }
