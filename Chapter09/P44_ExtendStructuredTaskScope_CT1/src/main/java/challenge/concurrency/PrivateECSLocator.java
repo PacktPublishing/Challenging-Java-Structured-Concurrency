@@ -4,6 +4,10 @@ import java.util.Random;
 
 public final class PrivateECSLocator {
     
+    private PrivateECSLocator() {
+        throw new AssertionError("Cannot be instantiated");
+    }
+    
     public static PrivateECS greenEnergyLocator(String clientLocation) throws InterruptedException {
         
         Random random = new Random();

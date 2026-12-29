@@ -14,15 +14,17 @@ import java.util.logging.Logger;
 
 public class Main {
 
+    static {
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
+    
     private static final Logger logger = Logger.getLogger(Main.class.getName());
 
     private static final int PUBLIC_TIMEOUT_MILLIS = 200;
     private static final int PRIVATE_TIMEOUT_MILLIS = 300;
 
-    public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
+    public static void main(String[] args) throws InterruptedException {        
 
         String clientLocation = "123 East 55th Street"; // shared by the client
 

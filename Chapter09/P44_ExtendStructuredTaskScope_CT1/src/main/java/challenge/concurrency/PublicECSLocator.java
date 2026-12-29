@@ -5,6 +5,10 @@ import java.util.List;
 import java.util.Random;
 
 public final class PublicECSLocator {
+        
+    private PublicECSLocator() {
+        throw new AssertionError("Cannot be instantiated");
+    }
     
     public static List<PublicECS> ecsHighwayLocator(String clientLocation) throws InterruptedException {
         
@@ -78,7 +82,7 @@ public final class PublicECSLocator {
             return listOfEcs;
         }
         
-        throw new PublicECSException("No charging stations are available in the parking motels near the location, " + clientLocation);
+        throw new PublicECSException("No charging stations are available near the motels near the location, " + clientLocation);
     }
     
     public static List<PublicECS> ecsDriveInLocator(String clientLocation) throws InterruptedException {
