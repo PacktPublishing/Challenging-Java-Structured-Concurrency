@@ -1,6 +1,8 @@
 package challenge.concurrency.service;
 
 import challenge.concurrency.service.UserService.User;
+import static challenge.concurrency.ticket.Ticket.TICKET_ID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Logger;
 import org.springframework.stereotype.Service;
 
@@ -8,34 +10,42 @@ import org.springframework.stereotype.Service;
 public class HealthService {
 
     private static final Logger logger = Logger.getLogger(HealthService.class.getName());
+    private static final int LATENCY = 5000;
 
-    enum StatusType { OK, WARNING, NOT_WORKING }
+    public enum StatusType { OK, WARNING, NOT_WORKING }
     public record Status(StatusType statusType) {}
 
-    public Status checkInternetService(User user, String ticketId) {
-
-        logger.info(() -> "Checking internet service for " + user + " | ticket " + ticketId);
+    public Status checkInternetService(User user) {
         
-        try { Thread.sleep((long) (Math.random() * 5000)); } catch (InterruptedException ex) {}
-
-        return new Status(StatusType.OK); // or, WARNING, NOT_WORKING
+        logger.info(() -> "Checking internet service for " + user + " | ticket " + TICKET_ID.get());
+        simulateLatency(LATENCY);
+        
+        return new Status(StatusType.OK);
     }
 
-    public Status checkMobileService(User user, String ticketId) {
-
-        logger.info(() -> "Checking mobile service for " + user + " | ticket " + ticketId);
+    public Status checkMobileService(User user) {
         
-        try { Thread.sleep((long) (Math.random() * 5000)); } catch (InterruptedException ex) {}
-
-        return new Status(StatusType.OK); // or, WARNING, NOT_WORKING
+        logger.info(() -> "Checking mobile service for " + user + " | ticket " + TICKET_ID.get());
+        simulateLatency(LATENCY);
+        
+        return new Status(StatusType.OK);
     }
 
-    public Status checkTVService(User user, String ticketId) {
-
-        logger.info(() -> "Checking TV service for " + user + " | ticket " + ticketId);
+    public Status checkTVService(User user) {
         
-        try { Thread.sleep((long) (Math.random() * 5000)); } catch (InterruptedException ex) {}
+        logger.info(() -> "Checking TV service for " + user + " | ticket " + TICKET_ID.get());
+        simulateLatency(LATENCY);
+        
+        return new Status(StatusType.OK);
+    }
 
-        return new Status(StatusType.OK); // or, WARNING, NOT_WORKING
+    private void simulateLatency(long maxMillis) {
+        
+        try {
+            Thread.sleep(ThreadLocalRandom.current().nextLong(maxMillis));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Health check interrupted", ex);
+        }
     }
 }

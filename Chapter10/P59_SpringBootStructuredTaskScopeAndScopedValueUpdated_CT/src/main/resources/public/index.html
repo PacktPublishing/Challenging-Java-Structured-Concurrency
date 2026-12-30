@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CableOneServices</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --fail: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 2rem 1rem;
+    }
+
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      margin: 0 0 0.25rem;
+      font-size: 1.5rem;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      margin: 0 0 1.5rem;
+      font-size: 0.92rem;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      background: var(--panel);
+      padding: 1rem;
+      border-radius: 0.75rem;
+      border: 1px solid var(--border);
+      margin-bottom: 1.25rem;
+    }
+
+    input, select, button {
+      padding: 0.6rem 0.9rem;
+      border-radius: 0.5rem;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+
+    input { flex: 1; min-width: 180px; }
+
+    button {
+      background: var(--accent);
+      color: #082f49;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .context-bar {
+      display: none;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    .context-bar.active { display: block; }
+
+    .context-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.88rem;
+      margin-bottom: 0.65rem;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .sla-track {
+      height: 8px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .sla-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.08s linear, background-color 0.2s;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1rem;
+      transition: border-color 0.2s, transform 0.15s;
+    }
+    .card.running { border-color: var(--accent); }
+    .card.ok { border-color: var(--ok); }
+    .card.fail { border-color: var(--fail); }
+    .card.timeout { border-color: var(--warn); opacity: 0.8; }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.45rem;
+      font-weight: 600;
+    }
+
+    .status-pill {
+      font-size: 0.75rem;
+      padding: 0.15rem 0.5rem;
+      border-radius: 0.35rem;
+      background: #334155;
+      color: var(--muted);
+    }
+    .card.running .status-pill { background: rgba(56, 189, 248, 0.2); color: var(--accent); }
+    .card.ok .status-pill { background: rgba(34, 197, 94, 0.2); color: var(--ok); }
+    .card.fail .status-pill { background: rgba(239, 68, 68, 0.2); color: var(--fail); }
+    .card.timeout .status-pill { background: rgba(245, 158, 11, 0.2); color: var(--warn); }
+
+    .card-detail {
+      font-size: 0.85rem;
+      color: var(--muted);
+      min-height: 1.25rem;
+    }
+
+    .banner {
+      display: none;
+      padding: 0.9rem 1rem;
+      border-radius: 0.75rem;
+      margin-bottom: 1.25rem;
+      font-weight: 500;
+      font-size: 0.92rem;
+    }
+    .banner.show { display: block; }
+    .banner.success { background: rgba(34, 197, 94, 0.15); border: 1px solid var(--ok); color: #bbf7d0; }
+    .banner.warning { background: rgba(245, 158, 11, 0.15); border: 1px solid var(--warn); color: #fde68a; }
+    .banner.error { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--fail); color: #fecaca; }
+
+    .log-box {
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 0.9rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      color: #cbd5e1;
+      max-height: 220px;
+      overflow-y: auto;
+      line-height: 1.5;
+    }
+    .log-line span.ts { color: #64748b; }
+    .log-line span.ev { color: var(--accent); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>CableOne Services Diagnostics</h1>
+    <p class="subtitle"><code>Use CableOne live testing to check the health of your systems</code></p>
+
+    <form class="controls" id="checkForm">
+      <input type="text" id="userName" value="Mark" placeholder="Customer name..." required />
+      <select id="userTier">
+        <option value="STANDARD">STANDARD (3.5s SLA)</option>
+        <option value="VIP" selected>VIP (5.0s SLA)</option>
+      </select>
+      <button type="submit" id="startBtn">Run Diagnostics</button>
+    </form>
+
+    <div class="context-bar" id="contextBar">
+      <div class="context-meta">
+        <div><strong>ScopedValue Ticket:</strong> <code id="ticketIdVal">—</code></div>
+        <div><span class="badge" id="tierBadge">VIP</span> &nbsp; <span id="slaLabel">0 / 5000 ms</span></div>
+      </div>
+      <div class="sla-track"><div class="sla-fill" id="slaFill"></div></div>
+    </div>
+
+    <div class="banner" id="summaryBanner"></div>
+
+    <div class="grid" id="cardsGrid"></div>
+
+    <div class="log-box" id="logBox">
+      <div class="log-line"><span class="ts">[READY]</span> Enter a customer name and click <strong>Run Diagnostics</strong>.</div>
+    </div>
+  </div>
+
+  <script>
+    const CHECKS = [
+      { name: "Internet", desc: "Racing PRIMARY-EU vs BACKUP-US..." },
+      { name: "Mobile", desc: "Racing PRIMARY-EU vs BACKUP-US..." },
+      { name: "TV", desc: "Racing PRIMARY-EU vs BACKUP-US..." },
+      { name: "Contract Validity", desc: "Verifying active subscription..." },
+      { name: "Payment Status", desc: "Checking billing history..." }
+    ];
+
+    const cardsGrid = document.getElementById("cardsGrid");
+    const logBox = document.getElementById("logBox");
+    const startBtn = document.getElementById("startBtn");
+    const contextBar = document.getElementById("contextBar");
+    const summaryBanner = document.getElementById("summaryBanner");
+
+    let activeSource = null;
+    let slaTimer = null;
+    let startTime = 0;
+
+    function renderInitialCards(state = "idle") {
+      cardsGrid.innerHTML = "";
+      CHECKS.forEach(c => {
+        const card = document.createElement("div");
+        card.className = `card ${state === "running" ? "running" : ""}`;
+        card.id = `card-${c.name}`;
+        card.innerHTML = `
+          <div class="card-header">
+            <span>${c.name}</span>
+            <span class="status-pill">${state === "running" ? "VIRTUAL THREAD" : "IDLE"}</span>
+          </div>
+          <div class="card-detail">${state === "running" ? c.desc : "Waiting to start"}</div>
+        `;
+        cardsGrid.appendChild(card);
+      });
+    }
+
+    function appendLog(eventName, message) {
+      const elapsed = startTime ? `+${Date.now() - startTime}ms` : "0ms";
+      const line = document.createElement("div");
+      line.className = "log-line";
+      line.innerHTML = `<span class="ts">[${elapsed}]</span> <span class="ev">${eventName}</span> ${message}`;
+      logBox.appendChild(line);
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function startSlaProgress(slaMillis) {
+      clearInterval(slaTimer);
+      const slaFill = document.getElementById("slaFill");
+      const slaLabel = document.getElementById("slaLabel");
+      slaFill.style.backgroundColor = "var(--accent)";
+
+      slaTimer = setInterval(() => {
+        const elapsed = Date.now() - startTime;
+        const pct = Math.min(100, (elapsed / slaMillis) * 100);
+        slaFill.style.width = `${pct}%`;
+        slaLabel.textContent = `${Math.min(elapsed, slaMillis)} / ${slaMillis} ms`;
+        if (pct > 80) slaFill.style.backgroundColor = "var(--warn)";
+        if (elapsed >= slaMillis) clearInterval(slaTimer);
+      }, 60);
+    }
+
+    function markRemainingTimedOut() {
+      document.querySelectorAll(".card.running").forEach(card => {
+        card.className = "card timeout";
+        card.querySelector(".status-pill").textContent = "TIMED OUT";
+        card.querySelector(".card-detail").textContent = "Cancelled by StructuredTaskScope SLA deadline";
+      });
+    }
+
+    document.getElementById("checkForm").addEventListener("submit", e => {
+      e.preventDefault();
+      if (activeSource) activeSource.close();
+
+      const name = encodeURIComponent(document.getElementById("userName").value.trim());
+      const tier = document.getElementById("userTier").value;
+      if (!name) return;
+
+      startBtn.disabled = true;
+      startTime = Date.now();
+      logBox.innerHTML = "";
+      summaryBanner.className = "banner";
+      renderInitialCards("running");
+
+      const url = `/healthcheck/${name}/stream?tier=${tier}`;
+      appendLog("CONNECT", `Opening SSE stream to ${url}`);
+
+      activeSource = new EventSource(url);
+
+      activeSource.addEventListener("STARTED", ev => {
+        const data = JSON.parse(ev.data);
+        contextBar.classList.add("active");
+        document.getElementById("ticketIdVal").textContent = data.ticketId;
+        document.getElementById("tierBadge").textContent = data.tier;
+        startSlaProgress(data.slaMillis);
+        appendLog("STARTED", `Ticket #${data.ticketId} bound in ScopedValue (SLA ${data.slaMillis}ms)`);
+      });
+
+      activeSource.addEventListener("CHECK_RESULT", ev => {
+        const outcome = JSON.parse(ev.data);
+        const elapsed = Date.now() - startTime;
+        const card = document.getElementById(`card-${outcome.checkName}`);
+        if (card) {
+          card.className = `card ${outcome.success ? "ok" : "fail"}`;
+          card.querySelector(".status-pill").textContent = `${outcome.success ? "PASS" : "FAIL"} · ${elapsed}ms`;
+          card.querySelector(".card-detail").textContent = outcome.details;
+        }
+        appendLog("CHECK_RESULT", `${outcome.checkName} -> ${outcome.details}`);
+      });
+
+      activeSource.addEventListener("COMPLETED", ev => {
+        const report = JSON.parse(ev.data);
+        clearInterval(slaTimer);
+        document.getElementById("slaFill").style.backgroundColor = "var(--ok)";
+        summaryBanner.className = "banner show success";
+        summaryBanner.textContent = `Diagnostics Complete (${Date.now() - startTime}ms) — ${report.outcomes.filter(o => o.success).length}/${report.outcomes.length} checks passed. Consolidated email sent.`;
+        appendLog("COMPLETED", "StructuredTaskScope closed cleanly.");
+        cleanup();
+      });
+
+      activeSource.addEventListener("TIMEOUT", ev => {
+        const report = JSON.parse(ev.data);
+        clearInterval(slaTimer);
+        markRemainingTimedOut();
+        document.getElementById("slaFill").style.width = "100%";
+        document.getElementById("slaFill").style.backgroundColor = "var(--warn)";
+        const passed = report.outcomes.filter(o => o.success).length;
+        summaryBanner.className = "banner show warning";
+        summaryBanner.textContent = `SLA Timeout Reached — ${passed}/${report.outcomes.length} checks finished in time. Partial consolidated report emailed.`;
+        appendLog("TIMEOUT", "BestEffortReportJoiner.timeout() returned partial results.");
+        cleanup();
+      });
+
+      activeSource.onerror = () => {
+        clearInterval(slaTimer);
+        summaryBanner.className = "banner show error";
+        summaryBanner.textContent = "Stream disconnected or invalid request parameters.";
+        appendLog("ERROR", "SSE connection closed.");
+        cleanup();
+      };
+    });
+
+    function cleanup() {
+      if (activeSource) {
+        activeSource.close();
+        activeSource = null;
+      }
+      startBtn.disabled = false;
+    }
+
+    renderInitialCards("idle");
+  </script>
+</body>
+</html>

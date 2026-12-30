@@ -20,23 +20,21 @@ public class TicketFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {
 
-        Ticket.TICKET_ID.set(UUID.randomUUID().toString());
+        String ticketId = UUID.randomUUID().toString();
+        Ticket.TICKET_ID.set(ticketId);
 
-        logger.info(() -> "Generated tickey id: " + Ticket.TICKET_ID.get());
-
-        response.setHeader("Ticket-id", Ticket.TICKET_ID.get());
+        logger.info(() -> "Generated ticket id: " + ticketId);
+        response.setHeader("Ticket-id", ticketId);
 
         try {
             chain.doFilter(request, response);
-        } catch (IOException | ServletException ex) {
         } finally {
             Ticket.TICKET_ID.remove();
-        }        
+        }
     }
 
     @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) throws ServletException {
-
-        return !request.getRequestURI().contains("/healthcheck/");
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !request.getRequestURI().startsWith("/healthcheck/");
     }
 }

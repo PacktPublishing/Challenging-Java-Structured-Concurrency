@@ -4,10 +4,14 @@ import challenge.concurrency.service.HealthService.Status;
 import challenge.concurrency.service.UserService.User;
 import static challenge.concurrency.ticket.Ticket.TICKET_ID;
 import com.alibaba.ttl.threadpool.TtlExecutors;
+import jakarta.annotation.PreDestroy;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.springframework.stereotype.Service;
 
@@ -16,8 +20,9 @@ public class CheckingService {
 
     private static final Logger logger = Logger.getLogger(CheckingService.class.getName());
 
-    private static final ExecutorService executor 
-            = TtlExecutors.getTtlExecutorService(Executors.newFixedThreadPool(10));
+    private final ExecutorService executor = TtlExecutors.getTtlExecutorService(
+            Executors.newCachedThreadPool()
+    );
 
     private final UserService userService;
     private final ContractService contractService;
@@ -26,43 +31,63 @@ public class CheckingService {
 
     public CheckingService(UserService userService, ContractService contractService,
             HealthService healthService, EmailService emailService) {
+        
         this.userService = userService;
         this.contractService = contractService;
         this.healthService = healthService;
         this.emailService = emailService;
     }
 
-    public void checkUserServices(String name) {
-
+    public void checkUserServicesAsync(String name) {
+        
+        String ticketId = TICKET_ID.get();
         User user = userService.findUser(name);
+       
+        executor.submit(() -> {
+            List<Future<?>> tasks = List.of(
+                executor.submit(() -> {
+                    Status internetStatus = healthService.checkInternetService(user);
+                    emailService.send(user, internetStatus, "Internet");
+                }),
+                executor.submit(() -> {
+                    Status mobileStatus = healthService.checkMobileService(user);
+                    emailService.send(user, mobileStatus, "Mobile");
+                }),
+                executor.submit(() -> {
+                    Status tvStatus = healthService.checkTVService(user);
+                    emailService.send(user, tvStatus, "TV");
+                }),
+                executor.submit(() -> contractService.checkContractValidity(user)),
+                executor.submit(() -> contractService.checkUserPaymentsOnTime(user))
+            );
 
-        Future<?> f1 = executor.submit(() -> {
-            Status internetStatus = healthService.checkInternetService(user, TICKET_ID.get());
-            emailService.send(user, internetStatus, "Internet", TICKET_ID.get());
+            try {
+                for (Future<?> task : tasks) {
+                    task.get();
+                }
+                
+                logger.info(() -> "Request complete for ticket " + ticketId);                
+            } catch (ExecutionException ex) {                
+                tasks.forEach(task -> task.cancel(true));
+                logger.log(Level.SEVERE, "Service check failed for ticket " + ticketId, ex.getCause());
+            } catch (InterruptedException ex) {
+                tasks.forEach(task -> task.cancel(true));
+                Thread.currentThread().interrupt();
+                logger.log(Level.WARNING, "Service check interrupted for ticket " + ticketId, ex);
+            }
         });
-        Future<?> f2 = executor.submit(() -> {
-            Status mobileStatus = healthService.checkMobileService(user, TICKET_ID.get());
-            emailService.send(user, mobileStatus, "Mobile", TICKET_ID.get());
-        });
-        Future<?> f3 = executor.submit(() -> {
-            Status tvStatus = healthService.checkTVService(user, TICKET_ID.get());
-            emailService.send(user, tvStatus, "TV", TICKET_ID.get());
-        });
+    }
 
-        // auxiliary checks that are not shared with the user        
-        Future<?> f4 = executor.submit(() -> {
-            contractService.checkContractValidity(user, TICKET_ID.get());
-        });
-        Future<?> f5 = executor.submit(() -> {
-            contractService.checkUserPaymentsOnTime(user, TICKET_ID.get());
-        });
-
-        try { f1.get(); } catch (InterruptedException | ExecutionException ex) {} // handle this
-        try { f2.get(); } catch (InterruptedException | ExecutionException ex) {}
-        try { f3.get(); } catch (InterruptedException | ExecutionException ex) {}
-        try { f4.get(); } catch (InterruptedException | ExecutionException ex) {}
-        try { f5.get(); } catch (InterruptedException | ExecutionException ex) {}
-
-        logger.info(() -> "Request complete for ticket " + TICKET_ID.get());
+    @PreDestroy
+    public void shutdownExecutor() {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException ex) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 }

@@ -4,7 +4,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class UserService {
- 
+
     public record User(String name) {}
 
     public User findUser(String name) {

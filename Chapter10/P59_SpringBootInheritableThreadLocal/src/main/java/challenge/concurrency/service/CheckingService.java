@@ -3,6 +3,9 @@ package challenge.concurrency.service;
 import challenge.concurrency.service.HealthService.Status;
 import challenge.concurrency.service.UserService.User;
 import static challenge.concurrency.ticket.Ticket.TICKET_ID;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.springframework.stereotype.Service;
 
@@ -24,37 +27,64 @@ public class CheckingService {
         this.emailService = emailService;
     }
 
-    public void checkUserServices(String name) {
-
+    public void checkUserServicesAsync(String name) {
         User user = userService.findUser(name);
+     
+        Thread.ofVirtual().name("check-orchestrator-", 0).start(() -> {
+            
+            String ticketId = TICKET_ID.get();
+            AtomicReference<Throwable> firstError = new AtomicReference<>();
+           
+            List<Thread> workers = List.of(
+                startWorker("check-internet", firstError, () -> {
+                    Status internetStatus = healthService.checkInternetService(user);
+                    emailService.send(user, internetStatus, "Internet");
+                }),
+                startWorker("check-mobile", firstError, () -> {
+                    Status mobileStatus = healthService.checkMobileService(user);
+                    emailService.send(user, mobileStatus, "Mobile");
+                }),
+                startWorker("check-tv", firstError, () -> {
+                    Status tvStatus = healthService.checkTVService(user);
+                    emailService.send(user, tvStatus, "TV");
+                }),
+                startWorker("check-contract", firstError, () ->
+                    contractService.checkContractValidity(user)),
+                startWorker("check-payments", firstError, () ->
+                    contractService.checkUserPaymentsOnTime(user))
+            );
+
+            try {
+                for (Thread worker : workers) {
+                    worker.join();
+                    if (firstError.get() != null) {
+                        workers.forEach(Thread::interrupt);
+                    }
+                }
+
+                Throwable error = firstError.get();
+                if (error != null) {
+                    logger.log(Level.SEVERE, "Service check failed for ticket " + ticketId, error);
+                } else {
+                    logger.info(() -> "Request complete for ticket " + ticketId);
+                }
+                
+            } catch (InterruptedException ex) {
+                workers.forEach(Thread::interrupt);
+                Thread.currentThread().interrupt();
+                logger.log(Level.WARNING, "Service check interrupted for ticket " + ticketId, ex);
+            }
+        });
+    }
+
+    private Thread startWorker(String name, AtomicReference<Throwable> firstError, Runnable task) {
         
-        Thread t1 = Thread.ofVirtual().start(() -> {
-           Status internetStatus = healthService.checkInternetService(user, TICKET_ID.get());
-            emailService.send(user, internetStatus, "Internet", TICKET_ID.get());
-        });        
-        Thread t2 = Thread.ofVirtual().start(() -> {
-           Status mobileStatus = healthService.checkMobileService(user, TICKET_ID.get());
-           emailService.send(user, mobileStatus, "Mobile", TICKET_ID.get());
-        });        
-        Thread t3 = Thread.ofVirtual().start(() -> {
-           Status tvStatus = healthService.checkTVService(user, TICKET_ID.get());
-           emailService.send(user, tvStatus, "TV", TICKET_ID.get());
+        return Thread.ofVirtual().name(name + "-", 0).start(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                firstError.compareAndSet(null, t);
+            }
         });
-
-        // auxiliary checks that are not shared with the user        
-        Thread t4 = Thread.ofVirtual().start(() -> {
-            contractService.checkContractValidity(user, TICKET_ID.get());
-        });
-        Thread t5 = Thread.ofVirtual().start(() -> {
-            contractService.checkUserPaymentsOnTime(user, TICKET_ID.get());
-        });
-
-        try { t1.join(); } catch (InterruptedException ex) {} // handle this
-        try { t2.join(); } catch (InterruptedException ex) {}
-        try { t3.join(); } catch (InterruptedException ex) {}
-        try { t4.join(); } catch (InterruptedException ex) {}
-        try { t5.join(); } catch (InterruptedException ex) {}
-      
-        logger.info(() -> "Request complete for ticket " + TICKET_ID.get());
     }
 }
