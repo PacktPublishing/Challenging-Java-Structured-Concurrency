@@ -1,63 +1,78 @@
 package challenge.concurrency;
 
-import java.lang.ScopedValue.Carrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.logging.Logger;
 
 public class Main {
 
-    private static final Logger logger = Logger.getLogger(Main.class.getName());
+    static {        
+        System.setProperty("java.util.logging.SimpleFormatter.format",
+                "[%1$tT] [%4$-7s] %5$s %n");
+    }
 
+    private static final Logger logger = Logger.getLogger(Main.class.getName());
     private static final int NR_THREADS = 10;
 
-    private static final InheritableThreadLocal<String> 
-            threadLocal = new InheritableThreadLocal<>();
-
+    private static final ThreadLocal<String> threadLocal = new ThreadLocal<>();
     private static final ScopedValue<String> scopedValue = ScopedValue.newInstance();
 
     public static void runThreadLocal() {
-        new Thread(() -> {
-            logger.info(() -> "In TH-" + threadLocal.get());            
-        }).start();
+        
+        // read outer value ("Out TH: ...")
+        logger.info(() -> "Before rebind: " + threadLocal.get());
 
-        logger.info(threadLocal.get());
+        // save the previous value before overwriting
+        String previous = threadLocal.get();
+        threadLocal.set("In TH (rebound): " + Thread.currentThread());
+        
+        try {
+            logger.info(() -> "During rebind: " + threadLocal.get());
+        } finally {
+            // restore the previous value on exit
+            threadLocal.set(previous);
+        }
+
+        // verify outer value is restored ("Out TH: ...")
+        logger.info(() -> "After rebind: " + threadLocal.get());
     }
 
-    public static void runScopedValue(Carrier carrier) {
-        new Thread(() -> {
-            logger.info(() -> "In SV-" + carrier.get(scopedValue));            
-        }).start();
-        logger.info(carrier.get(scopedValue));
+    public static void runScopedValue() {
+        
+        // read outer value ("Out SV: ...")
+        logger.info(() -> "Before rebind: " + scopedValue.get());
+
+        // rebinding on the same thread
+        ScopedValue.where(scopedValue, "In SV (rebound): " + Thread.currentThread())
+                .run(() -> logger.info(() -> "During rebind: " + scopedValue.get()));
+
+        // outer value ("Out SV: ...") is automatically restored
+        logger.info(() -> "After rebind: " + scopedValue.get());
     }
 
-    public static void main(String[] args) throws InterruptedException {
-
-        System.setProperty("java.util.logging.SimpleFormatter.format",
-                "[%1$tT] [%4$-7s] %5$s %n");
-
-        logger.info("ThreadLocal:");
-        try (ExecutorService executor
-                = Executors.newFixedThreadPool(NR_THREADS)) {
+    public static void main(String[] args) {
+        
+        logger.info("ThreadLocal (manual save and restore required for rebinding):");
+        try (ExecutorService executor = Executors.newFixedThreadPool(NR_THREADS)) {
             for (int i = 0; i < NR_THREADS; i++) {
                 executor.submit(() -> {
-                    threadLocal.set("Out TH: " + Thread.currentThread().toString());
-                    runThreadLocal();
-                    threadLocal.remove();
+                    threadLocal.set("Out TH: " + Thread.currentThread());
+                    try {
+                        runThreadLocal();
+                    } finally {
+                        threadLocal.remove();
+                    }
                 });
             }
         }
 
-        Thread.sleep(1000);
         logger.info("");
-        logger.info("ScopedValue:");
-        try (ExecutorService executor
-                = Executors.newFixedThreadPool(NR_THREADS)) {
+        logger.info("ScopedValue (automatic nested rebinding and restoration):");
+        try (ExecutorService executor = Executors.newFixedThreadPool(NR_THREADS)) {
             for (int i = 0; i < NR_THREADS; i++) {
                 executor.submit(() -> {
-                    Carrier carrier = ScopedValue.where(
-                            scopedValue, "Out SV: " + Thread.currentThread().toString());
-                    carrier.run(() -> runScopedValue(carrier));
+                    ScopedValue.where(scopedValue, "Out SV: " + Thread.currentThread())
+                            .run(Main::runScopedValue);
                 });
             }
         }
