@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<configuration version="2.0" description="test">
+<configuration version="2.0" description="Virtual thread events">
     <event name="jdk.VirtualThreadStart">
       <setting name="enabled">true</setting>
       <setting name="stackTrace">true</setting>

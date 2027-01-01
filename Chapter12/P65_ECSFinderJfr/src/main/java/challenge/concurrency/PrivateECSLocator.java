@@ -3,12 +3,17 @@ package challenge.concurrency;
 import static challenge.concurrency.Main.CE_PRIVATE_ECS_DISCOUNT;
 import static challenge.concurrency.Main.CLIENT_LOCATION;
 import static challenge.concurrency.Main.CLIENT_PRIVATE_ECS_TICKET_ID;
+import java.util.Locale;
 import java.util.Random;
 import java.util.logging.Logger;
 
 public final class PrivateECSLocator {
 
     private static final Logger logger = Logger.getLogger(PrivateECSLocator.class.getName());
+
+    private PrivateECSLocator() {
+        throw new AssertionError("Cannot be instantiated");
+    }
 
     public static PrivateECS greenEnergyLocator() throws InterruptedException {
 
@@ -56,10 +61,11 @@ public final class PrivateECSLocator {
             int availableInMin = random.nextInt(7, 20);
 
             if (cePrivateEcsDiscountParam > 0) {
-                logger.info(() -> "CarElectric: Client #" + clientPrivateEcsTicketIdParam
-                        + "! has a discount of " + cePrivateEcsDiscountParam);
+                logger.info(() -> String.format(Locale.ROOT,
+                        "CarElectric: Client #%d has a discount of %.2f",
+                        clientPrivateEcsTicketIdParam, cePrivateEcsDiscountParam));
 
-                pricePerMin = pricePerMin - cePrivateEcsDiscountParam;
+                pricePerMin = Math.round((pricePerMin - cePrivateEcsDiscountParam) * 100.0) / 100.0;
             }
 
             return new PrivateECS("CarElectric#" + clientPrivateEcsTicketIdParam,
